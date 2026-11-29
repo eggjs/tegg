@@ -1,6 +1,6 @@
 {
   "name": "@eggjs/eventbus-decorator",
-  "version": "3.88.1",
+  "version": "3.88.3",
   "description": "tegg eventbus decorator",
   "keywords": [
     "egg",
@@ -34,9 +34,9 @@
     "directory": "core/eventbus-decorator"
   },
   "dependencies": {
-    "@eggjs/core-decorator": "^3.88.1",
-    "@eggjs/tegg-common-util": "^3.88.1",
-    "@eggjs/tegg-types": "^3.88.1",
+    "@eggjs/core-decorator": "^3.88.3",
+    "@eggjs/tegg-common-util": "^3.88.3",
+    "@eggjs/tegg-types": "^3.88.3",
     "typed-emitter": "^1.3.1"
   },
   "engines": {
@@ -52,7 +52,8 @@
     "typescript": "^5.0.4"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "release-v3"
   },
   "gitHead": "240a3e9f40fda65ebb7589727d197db5ce17916c"
 }

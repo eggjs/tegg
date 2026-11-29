@@ -1,6 +1,6 @@
 {
   "name": "@eggjs/tegg-runtime",
-  "version": "3.88.1",
+  "version": "3.88.3",
   "description": "tegg runtime",
   "main": "dist/index.js",
   "files": [
@@ -36,11 +36,11 @@
     "node": ">=14.0.0"
   },
   "dependencies": {
-    "@eggjs/core-decorator": "^3.88.1",
-    "@eggjs/tegg-common-util": "^3.88.1",
-    "@eggjs/tegg-lifecycle": "^3.88.1",
-    "@eggjs/tegg-metadata": "^3.88.1",
-    "@eggjs/tegg-types": "^3.88.1"
+    "@eggjs/core-decorator": "^3.88.3",
+    "@eggjs/tegg-common-util": "^3.88.3",
+    "@eggjs/tegg-lifecycle": "^3.88.3",
+    "@eggjs/tegg-metadata": "^3.88.3",
+    "@eggjs/tegg-types": "^3.88.3"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.1",
@@ -52,7 +52,8 @@
     "typescript": "^5.0.4"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "release-v3"
   },
   "gitHead": "240a3e9f40fda65ebb7589727d197db5ce17916c"
 }

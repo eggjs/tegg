@@ -1,6 +1,6 @@
 {
   "name": "@eggjs/core-decorator",
-  "version": "3.88.1",
+  "version": "3.88.3",
   "description": "tegg core decorator",
   "keywords": [
     "egg",
@@ -36,12 +36,13 @@
     "node": ">=14.0.0"
   },
   "dependencies": {
-    "@eggjs/tegg-common-util": "^3.88.1",
-    "@eggjs/tegg-types": "^3.88.1",
+    "@eggjs/tegg-common-util": "^3.88.3",
+    "@eggjs/tegg-types": "^3.88.3",
     "reflect-metadata": "^0.1.13"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "release-v3"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.1",

@@ -1,6 +1,6 @@
 {
   "name": "@eggjs/ajv-decorator",
-  "version": "3.88.1",
+  "version": "3.88.3",
   "description": "tegg ajv decorator",
   "keywords": [
     "egg",
@@ -40,7 +40,8 @@
     "ajv": "^8.12.0"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "release-v3"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.1",

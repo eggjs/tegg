@@ -1,6 +1,6 @@
 {
   "name": "@eggjs/tegg-vitest",
-  "version": "3.88.1",
+  "version": "3.88.3",
   "description": "Vitest adapter for tegg context injection",
   "keywords": [
     "egg",
@@ -56,5 +56,8 @@
     "egg-tracer": "^2.0.0",
     "typescript": "^5.0.4",
     "vitest": "^1.6.0"
+  },
+  "publishConfig": {
+    "tag": "release-v3"
   }
 }

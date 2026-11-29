@@ -1,6 +1,6 @@
 {
   "name": "@eggjs/tegg-types",
-  "version": "3.88.1",
+  "version": "3.88.3",
   "description": "tegg types",
   "keywords": [
     "egg",
@@ -34,7 +34,8 @@
     "node": ">=14.0.0"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "tag": "release-v3"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.23.0",
