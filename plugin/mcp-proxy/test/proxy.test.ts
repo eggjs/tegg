@@ -6,6 +6,7 @@ import { CallToolResultSchema, ListToolsResultSchema, LoggingMessageNotification
 import type { CallToolRequest, ListToolsRequest } from '@modelcontextprotocol/sdk/types.js';
 import assert from 'assert';
 import { fetch } from 'urllib';
+import { Client as HttpClient } from 'undici';
 
 async function listTools(client: Client) {
   const toolsRequest: ListToolsRequest = {
@@ -101,7 +102,87 @@ describe('plugin/mcp-proxy/test/proxy.test.ts', () => {
         .expect(200);
       assert.deepEqual(response.body, {
         proxyConnectTimeout: 30000,
+        usesAppClusterPort: true,
       });
+    });
+
+    it('forwards a stateful stream session across workers', async () => {
+      const endpoint = new URL(app.httpRequest().post('/stream').url);
+      const connections: HttpClient[] = [];
+      // Each connection stays on one Egg worker. Select other workers explicitly so
+      // socket reuse cannot accidentally exercise only the local transport.
+      async function connectWorker(exclude?: string) {
+        for (let i = 0; i < 12; i++) {
+          const client = new HttpClient(endpoint.origin);
+          connections.push(client);
+          const pid = await client.request({ method: 'GET', path: '/cluster-options' });
+          await pid.body.dump();
+          const worker = pid.headers['x-worker-pid'];
+          assert(typeof worker === 'string');
+          if (worker !== exclude) return { client, worker };
+        }
+        throw new Error('Could not connect to a second Egg worker');
+      }
+      const headers = { accept: 'application/json, text/event-stream', 'content-type': 'application/json' };
+      const post = (client: HttpClient, message: object, session?: string, extra = {}) => client.request({
+        method: 'POST', path: endpoint.pathname, headersTimeout: 3000,
+        headers: { ...headers, ...(session && { 'mcp-session-id': session }), ...extra },
+        body: JSON.stringify({ jsonrpc: '2.0', ...message }),
+      });
+      try {
+        const owner = await connectWorker();
+        const proxy = await connectWorker(owner.worker);
+        const events = await connectWorker(owner.worker);
+        const init = await post(owner.client, { method: 'initialize', id: 1, params: {
+          protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'cluster-test', version: '1' },
+        } });
+        assert.equal(init.statusCode, 200);
+        await init.body.dump();
+        const session = init.headers['mcp-session-id'];
+        assert(typeof session === 'string');
+        const ack = await post(proxy.client, { method: 'notifications/initialized' }, session);
+        assert.equal(ack.statusCode, 202);
+        assert.equal(ack.headers['content-type'], undefined);
+        assert.equal(await ack.body.text(), '');
+
+        const message = JSON.stringify({ jsonrpc: '2.0', id: '工具', method: 'tools/list' });
+        const encodedPost = (client: HttpClient, extra = {}) => client.request({
+          method: 'POST', path: endpoint.pathname,
+          headers: { ...headers, 'content-type': 'application/json; charset=utf-16le', 'mcp-session-id': session, ...extra },
+          body: Buffer.from(message, 'utf16le'),
+        });
+        const direct = await encodedPost(owner.client);
+        await direct.body.dump();
+        for (const extra of [{}, { 'x-test-read-body': '1' }]) {
+          const forwarded = await encodedPost(proxy.client, extra);
+          await forwarded.body.dump();
+          assert.equal(forwarded.statusCode, direct.statusCode);
+          assert.equal(decodeURIComponent(String(forwarded.headers['mcp-proxy-arg'])), message);
+        }
+
+        const stream = await events.client.request({
+          method: 'GET', path: endpoint.pathname, headersTimeout: 3000,
+          headers: { accept: 'text/event-stream', 'mcp-session-id': session },
+        });
+        assert.equal(stream.statusCode, 200);
+        assert.equal(stream.headers['x-worker-pid'], events.worker);
+        assert.equal(stream.headers['mcp-session-id'], session);
+
+        const list = await post(proxy.client, { id: 2, method: 'tools/list' }, session, { 'x-test-read-body': '1' });
+        assert.equal(list.statusCode, 200);
+        assert.equal(list.headers['x-worker-pid'], proxy.worker);
+        assert.match(await list.body.text(), /start-notification-stream/);
+
+        const closed = await proxy.client.request({
+          method: 'DELETE', path: endpoint.pathname, headersTimeout: 3000,
+          headers: { 'mcp-session-id': session, 'content-type': 'text/plain' },
+        });
+        assert.equal(closed.statusCode, 200);
+        await closed.body.dump();
+        await stream.body.dump();
+      } finally {
+        await Promise.all(connections.map(client => client.destroy()));
+      }
     });
 
     it('sse should work', async () => {
