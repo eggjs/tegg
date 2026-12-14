@@ -130,8 +130,10 @@ const transports: Record<string, StreamableHTTPServerTransport | SSEServerTransp
 
 export default class App extends Controller {
   async clusterOptions() {
+    this.ctx.set('x-worker-pid', String(process.pid));
     this.ctx.body = {
       proxyConnectTimeout: (this.app.mcpProxy as any)._client.options.connectTimeout,
+      usesAppClusterPort: (this.app.mcpProxy as any)._client.options.port === (this.app as typeof this.app & { options: { clusterPort: number } }).options.clusterPort,
     };
   }
 
@@ -246,6 +248,7 @@ export default class App extends Controller {
   }
 
   async allStream() {
+    this.ctx.set('x-worker-pid', String(process.pid));
     const sessionId = this.ctx.req.headers['mcp-session-id'] as string | undefined;
     if (!sessionId) {
       const ct = contentType.parse(this.ctx.req.headers['content-type'] ?? '');
@@ -299,6 +302,9 @@ export default class App extends Controller {
     } else if (sessionId) {
       const detail = await this.app.mcpProxy.getClient(sessionId);
       if (detail?.pid !== process.pid) {
+        if (this.ctx.get('x-test-read-body') && this.ctx.method === 'POST') {
+          Object.assign(this.ctx.request, { rawBody: await getRawBody(this.ctx.req, { encoding: 'utf-8' }) });
+        }
         await this.app.mcpProxy.proxyMessage(this.ctx, {
           detail: detail!,
           sessionId,

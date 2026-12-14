@@ -1,4 +1,5 @@
-import clusterClient, { APIClientBase } from 'cluster-client';
+import { APIClientBase } from 'cluster-client';
+import type clusterClient from 'cluster-client';
 import { MCPProxyDataClient } from './lib/MCPProxyDataClient';
 import { Application, Context, EggLogger, Messenger } from 'egg';
 import getRawBody from 'raw-body';
@@ -9,6 +10,7 @@ import { EventSourceParserStream } from 'eventsource-parser/stream';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import cluster from 'node:cluster';
 import { MCPControllerRegister, MCPControllerHook } from '@eggjs/tegg-controller-plugin/lib/impl/mcp/MCPControllerRegister';
 import querystring from 'node:querystring';
@@ -16,7 +18,7 @@ import url from 'node:url';
 import compose from 'koa-compose';
 import { MCPProtocols } from '@eggjs/tegg-types';
 
-const MAXIMUM_MESSAGE_SIZE = '4mb';
+const MAXIMUM_MESSAGE_SIZE = 4 * 1024 * 1024;
 
 export interface MCPProxyPayload {
   sessionId: string;
@@ -267,10 +269,11 @@ export class MCPProxyApiClient extends APIClientBase {
     app: Application;
     isAgent?: boolean;
   }) {
-    const connectTimeout = options.app.config.mcp?.proxyConnectTimeout;
+    const app = options.app as Application & { cluster: typeof clusterClient };
+    const connectTimeout = app.config.mcp?.proxyConnectTimeout;
     super(Object.assign({}, options, {
       initMethod: '_init',
-      cluster: (DataClient, clusterOptions) => clusterClient(DataClient, {
+      cluster: (DataClient, clusterOptions) => app.cluster(DataClient, {
         ...clusterOptions,
         ...(connectTimeout === undefined ? {} : { connectTimeout }),
       }),
@@ -283,6 +286,8 @@ export class MCPProxyApiClient extends APIClientBase {
   }
 
   async _init() {
+    // The first request on a worker must already be able to look up its session owner.
+    await this._client.ready();
     if (!this.isAgent) {
       this.server = http.createServer(async (req, res) => {
         const type = req.headers['mcp-proxy-type'] as ProxyAction;
@@ -355,35 +360,33 @@ export class MCPProxyApiClient extends APIClientBase {
   }
 
   async proxyMessage(ctx: Context, options: ProxyMessageOptions): Promise<void> {
-    let body: string | unknown;
     const { detail, sessionId, type } = options;
-    try {
-      let encoding = 'utf-8';
-      if (ctx.req.headers['content-type']) {
-        const ct = contentType.parse(ctx.req.headers['content-type'] ?? '');
-        if (ct.type !== 'application/json') {
-          throw new Error(`Unsupported content-type: ${ct}`);
+    if (ctx.res.destroyed) return;
+    let body: Buffer | undefined;
+    if (ctx.req.method === 'POST') {
+      try {
+        const header = ctx.req.headers['content-type'];
+        if (header && contentType.parse(header).type !== 'application/json') {
+          throw new Error('Expected application/json');
         }
-        encoding = ct.parameters.charset;
+        // Koa body parsers can retain the original request after consuming the stream.
+        const cached = 'rawBody' in ctx.request ? ctx.request.rawBody : undefined;
+        if (ctx.req.readableEnded && (typeof cached === 'string' || Buffer.isBuffer(cached))) {
+          if (Buffer.byteLength(cached) > MAXIMUM_MESSAGE_SIZE) throw new Error('MCP request body too large');
+          body = Buffer.isBuffer(cached) ? cached : Buffer.from(cached);
+        } else {
+          body = await getRawBody(ctx.req, { limit: MAXIMUM_MESSAGE_SIZE });
+        }
+      } catch (error) {
+        if (ctx.res.destroyed) return;
+        this.logger.error(error);
+        ctx.res.writeHead(400).end(JSON.stringify({
+          jsonrpc: '2.0',
+          error: { code: -32602, message: 'Bad Request: Invalid MCP request body' },
+          id: null,
+        }));
+        return;
       }
-
-      // ctx.respond = false;
-
-      body = await getRawBody(ctx.req, {
-        limit: MAXIMUM_MESSAGE_SIZE,
-        encoding,
-      });
-    } catch (error) {
-      this.logger.error(error);
-      ctx.res.writeHead(400).end(JSON.stringify({
-        jsonrpc: '2.0',
-        error: {
-          code: -32602,
-          message: `Bad Request: ${String(error)}`,
-        },
-        id: null,
-      }));
-      return;
     }
 
     try {
@@ -400,11 +403,11 @@ export class MCPProxyApiClient extends APIClientBase {
             //   },
             // }),
             headers: requestHeaders,
-            body: body as string,
+            body,
             method: ctx.req.method,
           });
           const responseHeaders: Record<string, string> = {
-            'mcp-proxy-arg': encodeURIComponent((body as Buffer).toString()),
+            'mcp-proxy-arg': encodeURIComponent(body?.toString() ?? '{}'),
           };
           for (const [ key, value ] of resp.headers.entries()) {
             if (IGNORE_HEADERS.includes(key)) {
@@ -440,57 +443,48 @@ export class MCPProxyApiClient extends APIClientBase {
             keepAliveTimeout: 10 * 1000,
             keepAliveMaxTimeout: 30 * 1000,
           });
+          const controller = new AbortController();
+          const onClose = () => controller.abort();
+          ctx.res.once('close', onClose);
           try {
+            if (ctx.res.destroyed) return;
             const response = await fetch(`http://localhost:${detail.port}`, {
               dispatcher,
               headers: requestHeaders,
               method: ctx.req.method,
-              ...(ctx.req.method !== 'GET' ? {
-                body: body as string,
-              } : {}),
+              body,
+              signal: controller.signal,
             });
-            const responseHeaders: Record<string, string> = {
-              'mcp-proxy-arg': encodeURIComponent((body as Buffer).toString()),
-            };
+            const responseHeaders: Record<string, string> = {};
+            if (body) responseHeaders['mcp-proxy-arg'] = encodeURIComponent(body.toString());
             for (const [ key, value ] of response.headers.entries()) {
-              if (IGNORE_HEADERS.includes(key)) {
-                continue;
-              }
-              responseHeaders[key] = value;
+              if (!IGNORE_HEADERS.includes(key)) responseHeaders[key] = value;
             }
             ctx.set(responseHeaders);
             ctx.res.statusCode = response.status;
-            const readable = Readable.fromWeb(response.body!);
-            readable.on('error', err => {
-              this.logger.error('[mcp-proxy] stream proxy error: %s', err.message);
-              if (!ctx.res.writableEnded) {
-                ctx.res.end();
-              }
-              dispatcher.close();
-            });
-            readable.on('end', () => {
-              dispatcher.close();
-            });
-            ctx.res.on('close', () => {
-              dispatcher.close();
-            });
-            readable.pipe(ctx.res);
-          } catch (err) {
-            dispatcher.close();
-            this.logger.error('[mcp-proxy] stream proxy fetch error: %s', err.message);
-            if (!ctx.res.headersSent) {
-              ctx.res.writeHead(502, { 'content-type': 'application/json' });
+            if (response.body) {
+              // An idle SSE connection may never write a first event.
+              ctx.res.flushHeaders();
+              await pipeline(Readable.fromWeb(response.body), ctx.res);
+            } else {
+              ctx.res.end();
             }
-            if (!ctx.res.writableEnded) {
+          } catch (err) {
+            if (controller.signal.aborted || ctx.res.destroyed) return;
+            this.logger.error('[mcp-proxy] stream proxy fetch error: %s', err.message);
+            if (ctx.res.headersSent) {
+              ctx.res.destroy();
+            } else {
+              ctx.res.writeHead(502, { 'content-type': 'application/json' });
               ctx.res.end(JSON.stringify({
                 jsonrpc: '2.0',
-                error: {
-                  code: -32603,
-                  message: `Proxy error: ${err.message}`,
-                },
+                error: { code: -32603, message: 'Proxy request failed' },
                 id: null,
               }));
             }
+          } finally {
+            ctx.res.off('close', onClose);
+            await dispatcher.close();
           }
           break;
         }
