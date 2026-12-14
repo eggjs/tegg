@@ -257,6 +257,51 @@ describe('plugin/controller/test/mcp/mcp.test.ts', () => {
       assert.ok(pingMessages.length > 0);
     });
 
+    [ '/mcp/stream', '/mcp/stateless/stream' ].forEach(endpoint => {
+      it(`should acknowledge notifications without an event stream on ${endpoint}`, async () => {
+        const url = app.httpRequest().post(endpoint).url;
+        const headers = new Headers({
+          accept: 'application/json, text/event-stream',
+          'content-type': 'application/json',
+        });
+        const post = (message: JSONRPCMessage) => fetch(url, {
+          method: 'POST', headers, body: JSON.stringify(message),
+        });
+        const init = await post({
+          jsonrpc: '2.0', id: 1, method: 'initialize',
+          params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } },
+        });
+        const sessionId = init.headers.get('mcp-session-id');
+        if (sessionId) headers.set('mcp-session-id', sessionId);
+        try {
+          assert.strictEqual(init.status, 200);
+          assert.match(init.headers.get('content-type') ?? '', /^text\/event-stream\b/i);
+          assert.match(await init.text(), /"serverInfo"/);
+          assert.strictEqual(Boolean(sessionId), endpoint === '/mcp/stream');
+          headers.set('mcp-protocol-version', '2025-03-26');
+
+          const ack = await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
+          assert.strictEqual(ack.status, 202);
+          assert.strictEqual(await ack.text(), '');
+          assert.doesNotMatch(ack.headers.get('content-type') ?? '', /^text\/event-stream\b/i);
+
+          const tools = await post({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+          assert.strictEqual(tools.status, 200);
+          assert.match(tools.headers.get('content-type') ?? '', /^text\/event-stream\b/i);
+          const data = (await tools.text()).split('\n').find(line => line.startsWith('data:'));
+          assert(data);
+          const { id, result } = JSON.parse(data.slice(5));
+          assert.strictEqual(id, 2);
+          assert(result.tools.some(tool => tool.name === 'bar'));
+        } finally {
+          if (sessionId) {
+            const closed = await fetch(url, { method: 'DELETE', headers });
+            await closed.arrayBuffer();
+          }
+        }
+      });
+    });
+
     it('streamable should work', async () => {
       const streamableClient = new Client({
         name: 'streamable-demo-client',
@@ -460,12 +505,15 @@ describe('plugin/controller/test/mcp/mcp.test.ts', () => {
       );
       const register = MCPControllerRegister.instance!;
       const originalIdleTimeout = (register.mcpConfig as any)._streamSessionIdleTimeout;
-      (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
       try {
         await streamableClient.connect(streamableTransport);
         await listTools(streamableClient);
         assert.equal(streamableTransport.sessionId, 'custom-session-id-idle');
         assert.ok(register.streamTransports['custom-session-id-idle']);
+        assert.ok((register as any).streamCleanupTimers['custom-session-id-idle']);
+        // Shorten the existing idle timer only after the real handshake and tool request finish.
+        (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
+        register.scheduleStreamMcpServerCleanup(streamableTransport.sessionId);
 
         await streamableClient.close();
         await new Promise(resolve => setTimeout(resolve, 200));
@@ -511,13 +559,15 @@ describe('plugin/controller/test/mcp/mcp.test.ts', () => {
       );
       const register = MCPControllerRegister.instance!;
       const originalIdleTimeout = (register.mcpConfig as any)._streamSessionIdleTimeout;
-      (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
       try {
         await streamableClient.connect(streamableTransport);
         await listTools(streamableClient);
         assert.equal(streamableTransport.sessionId, 'custom-session-id-open-idle');
         assert.ok(register.streamTransports['custom-session-id-open-idle']);
         assert.ok((register as any).streamCleanupTimers['custom-session-id-open-idle']);
+        // Shorten the existing idle timer only after the real handshake and tool request finish.
+        (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
+        register.scheduleStreamMcpServerCleanup(streamableTransport.sessionId);
 
         await new Promise(resolve => setTimeout(resolve, 200));
 

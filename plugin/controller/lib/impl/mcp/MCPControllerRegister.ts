@@ -235,9 +235,6 @@ export class MCPControllerRegister implements ControllerRegister {
         }
       }
       ctx.respond = false;
-      ctx.set({
-        'content-type': 'text/event-stream',
-      });
       await ctx.app.ctxStorage.run(ctx, async () => {
         await mw(ctx, async () => {
           try {
@@ -384,10 +381,6 @@ export class MCPControllerRegister implements ControllerRegister {
             },
           });
 
-          ctx.set({
-            'content-type': 'text/event-stream',
-          });
-
           await mcpServerHelper.server.connect(transport);
 
           const closeFunc = transport.onclose;
@@ -446,9 +439,6 @@ export class MCPControllerRegister implements ControllerRegister {
             }
           }
           ctx.respond = false;
-          ctx.set({
-            'content-type': 'text/event-stream',
-          });
 
           try {
             await ctx.app.ctxStorage.run(ctx, async () => {
