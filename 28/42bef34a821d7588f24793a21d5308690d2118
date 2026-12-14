@@ -1,0 +1,25 @@
+plugin/controller/test/mcp/mcp.test.ts
+  s_7c00004d9b03f2::t_ac178da7b18692 261-302,304
+  s_7c00004d9b03f2::t_d23642de5ea5fd 260,303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2842bef34a821d7588f24793a21d5308690d2118",
+  "prompts": {},
+  "sessions": {
+    "s_7c00004d9b03f2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25fad-c351-7292-9495-654cfeec776f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "akitasummer <akitasummer@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_104d0d30066956": 31,
+    "t_ac178da7b18692": 31,
+    "t_d23642de5ea5fd": 31
+  }
+}
