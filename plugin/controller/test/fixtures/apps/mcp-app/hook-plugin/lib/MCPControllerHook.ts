@@ -4,7 +4,6 @@ import { MCPControllerHook } from '@eggjs/tegg-controller-plugin/lib/impl/mcp/MC
 export const GetAlipayTeggHook = (app: Application) => {
   const setUser = (ctx: Context) => {
     ctx.set({
-      'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
     });
     try {
