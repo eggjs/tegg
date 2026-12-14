@@ -505,12 +505,15 @@ describe('plugin/controller/test/mcp/mcp.test.ts', () => {
       );
       const register = MCPControllerRegister.instance!;
       const originalIdleTimeout = (register.mcpConfig as any)._streamSessionIdleTimeout;
-      (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
       try {
         await streamableClient.connect(streamableTransport);
         await listTools(streamableClient);
         assert.equal(streamableTransport.sessionId, 'custom-session-id-idle');
         assert.ok(register.streamTransports['custom-session-id-idle']);
+        assert.ok((register as any).streamCleanupTimers['custom-session-id-idle']);
+        // Shorten the existing idle timer only after the real handshake and tool request finish.
+        (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
+        register.scheduleStreamMcpServerCleanup(streamableTransport.sessionId);
 
         await streamableClient.close();
         await new Promise(resolve => setTimeout(resolve, 200));
@@ -556,13 +559,15 @@ describe('plugin/controller/test/mcp/mcp.test.ts', () => {
       );
       const register = MCPControllerRegister.instance!;
       const originalIdleTimeout = (register.mcpConfig as any)._streamSessionIdleTimeout;
-      (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
       try {
         await streamableClient.connect(streamableTransport);
         await listTools(streamableClient);
         assert.equal(streamableTransport.sessionId, 'custom-session-id-open-idle');
         assert.ok(register.streamTransports['custom-session-id-open-idle']);
         assert.ok((register as any).streamCleanupTimers['custom-session-id-open-idle']);
+        // Shorten the existing idle timer only after the real handshake and tool request finish.
+        (register.mcpConfig as any)._streamSessionIdleTimeout = 50;
+        register.scheduleStreamMcpServerCleanup(streamableTransport.sessionId);
 
         await new Promise(resolve => setTimeout(resolve, 200));
 
