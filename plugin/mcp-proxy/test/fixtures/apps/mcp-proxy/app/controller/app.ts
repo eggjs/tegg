@@ -303,7 +303,8 @@ export default class App extends Controller {
       const detail = await this.app.mcpProxy.getClient(sessionId);
       if (detail?.pid !== process.pid) {
         if (this.ctx.get('x-test-read-body') && this.ctx.method === 'POST') {
-          Object.assign(this.ctx.request, { rawBody: await getRawBody(this.ctx.req, { encoding: 'utf-8' }) });
+          const { parameters } = contentType.parse(this.ctx.get('content-type'));
+          Object.assign(this.ctx.request, { rawBody: await getRawBody(this.ctx.req, { encoding: parameters.charset ?? 'utf-8' }) });
         }
         await this.app.mcpProxy.proxyMessage(this.ctx, {
           detail: detail!,

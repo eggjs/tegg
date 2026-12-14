@@ -3,6 +3,7 @@ import type clusterClient from 'cluster-client';
 import { MCPProxyDataClient } from './lib/MCPProxyDataClient';
 import { Application, Context, EggLogger, Messenger } from 'egg';
 import getRawBody from 'raw-body';
+import iconv from 'iconv-lite';
 import contentType from 'content-type';
 import { fetch, Agent } from 'undici';
 import http from 'http';
@@ -363,20 +364,23 @@ export class MCPProxyApiClient extends APIClientBase {
     const { detail, sessionId, type } = options;
     if (ctx.res.destroyed) return;
     let body: Buffer | undefined;
+    let proxyArg: string | undefined;
     if (ctx.req.method === 'POST') {
       try {
-        const header = ctx.req.headers['content-type'];
-        if (header && contentType.parse(header).type !== 'application/json') {
+        const mediaType = contentType.parse(ctx.req.headers['content-type'] ?? 'application/json');
+        if (mediaType.type !== 'application/json') {
           throw new Error('Expected application/json');
         }
+        const charset = mediaType.parameters.charset ?? 'utf-8';
         // Koa body parsers can retain the original request after consuming the stream.
         const cached = 'rawBody' in ctx.request ? ctx.request.rawBody : undefined;
         if (ctx.req.readableEnded && (typeof cached === 'string' || Buffer.isBuffer(cached))) {
-          if (Buffer.byteLength(cached) > MAXIMUM_MESSAGE_SIZE) throw new Error('MCP request body too large');
-          body = Buffer.isBuffer(cached) ? cached : Buffer.from(cached);
+          body = Buffer.isBuffer(cached) ? cached : iconv.encode(cached, charset);
+          if (body.length > MAXIMUM_MESSAGE_SIZE) throw new Error('MCP request body too large');
         } else {
           body = await getRawBody(ctx.req, { limit: MAXIMUM_MESSAGE_SIZE });
         }
+        proxyArg = encodeURIComponent(iconv.decode(body, charset));
       } catch (error) {
         if (ctx.res.destroyed) return;
         this.logger.error(error);
@@ -407,7 +411,7 @@ export class MCPProxyApiClient extends APIClientBase {
             method: ctx.req.method,
           });
           const responseHeaders: Record<string, string> = {
-            'mcp-proxy-arg': encodeURIComponent(body?.toString() ?? '{}'),
+            'mcp-proxy-arg': proxyArg ?? encodeURIComponent('{}'),
           };
           for (const [ key, value ] of resp.headers.entries()) {
             if (IGNORE_HEADERS.includes(key)) {
@@ -456,7 +460,7 @@ export class MCPProxyApiClient extends APIClientBase {
               signal: controller.signal,
             });
             const responseHeaders: Record<string, string> = {};
-            if (body) responseHeaders['mcp-proxy-arg'] = encodeURIComponent(body.toString());
+            if (proxyArg !== undefined) responseHeaders['mcp-proxy-arg'] = proxyArg;
             for (const [ key, value ] of response.headers.entries()) {
               if (!IGNORE_HEADERS.includes(key)) responseHeaders[key] = value;
             }

@@ -142,7 +142,24 @@ describe('plugin/mcp-proxy/test/proxy.test.ts', () => {
         assert(typeof session === 'string');
         const ack = await post(proxy.client, { method: 'notifications/initialized' }, session);
         assert.equal(ack.statusCode, 202);
-        await ack.body.dump();
+        assert.equal(ack.headers['content-type'], undefined);
+        assert.equal(await ack.body.text(), '');
+
+        const message = JSON.stringify({ jsonrpc: '2.0', id: '工具', method: 'tools/list' });
+        const encodedPost = (client: HttpClient, extra = {}) => client.request({
+          method: 'POST', path: endpoint.pathname,
+          headers: { ...headers, 'content-type': 'application/json; charset=utf-16le', 'mcp-session-id': session, ...extra },
+          body: Buffer.from(message, 'utf16le'),
+        });
+        const direct = await encodedPost(owner.client);
+        await direct.body.dump();
+        for (const extra of [{}, { 'x-test-read-body': '1' }]) {
+          const forwarded = await encodedPost(proxy.client, extra);
+          await forwarded.body.dump();
+          assert.equal(forwarded.statusCode, direct.statusCode);
+          assert.equal(decodeURIComponent(String(forwarded.headers['mcp-proxy-arg'])), message);
+        }
+
         const stream = await events.client.request({
           method: 'GET', path: endpoint.pathname, headersTimeout: 3000,
           headers: { accept: 'text/event-stream', 'mcp-session-id': session },
