@@ -1,0 +1,28 @@
+plugin/mcp-proxy/test/proxy.test.ts
+  s_7c00004d9b03f2::t_8acc3ed25c0a01 145-162
+plugin/mcp-proxy/index.ts
+  s_7c00004d9b03f2::t_8acc3ed25c0a01 6,367,370-371,374,378-379,383,414,463
+plugin/mcp-proxy/test/fixtures/apps/mcp-proxy/app/controller/app.ts
+  s_7c00004d9b03f2::t_8acc3ed25c0a01 306-307
+plugin/mcp-proxy/package.json
+  s_7c00004d9b03f2::t_8acc3ed25c0a01 61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "631f5c862c9a6f6c838d430b67a3596f013c0415",
+  "prompts": {},
+  "sessions": {
+    "s_7c00004d9b03f2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25fad-c351-7292-9495-654cfeec776f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "akitasummer <akitasummer@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_8acc3ed25c0a01": 33
+  }
+}

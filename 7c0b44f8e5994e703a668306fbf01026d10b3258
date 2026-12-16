@@ -1,0 +1,200 @@
+CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/agent-runtime/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/agent-runtime/package.json
+  h_60f8fe3d1d7017 3,36
+core/agent-tracing/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/agent-tracing/package.json
+  h_60f8fe3d1d7017 3,68-70,88
+core/ajv-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/ajv-decorator/package.json
+  h_60f8fe3d1d7017 3
+core/aop-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/aop-decorator/package.json
+  h_60f8fe3d1d7017 3,19-22
+core/aop-runtime/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/aop-runtime/package.json
+  h_60f8fe3d1d7017 3,46-52,56-57
+core/background-task/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/background-task/package.json
+  h_60f8fe3d1d7017 4,40-43,46
+core/common-util/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/common-util/package.json
+  h_60f8fe3d1d7017 4,39
+core/controller-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/controller-decorator/package.json
+  h_60f8fe3d1d7017 3,40,42-45
+core/core-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/core-decorator/package.json
+  h_60f8fe3d1d7017 3,39-40
+core/dal-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/dal-decorator/package.json
+  h_60f8fe3d1d7017 3,40-42
+core/dal-runtime/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/dal-runtime/package.json
+  h_60f8fe3d1d7017 3,43-44
+core/dynamic-inject-runtime/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/dynamic-inject-runtime/package.json
+  h_60f8fe3d1d7017 3,45-51,54-55
+core/dynamic-inject/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/dynamic-inject/package.json
+  h_60f8fe3d1d7017 3,42-43
+core/eventbus-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/eventbus-decorator/package.json
+  h_60f8fe3d1d7017 3,37-39
+core/eventbus-runtime/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/eventbus-runtime/package.json
+  h_60f8fe3d1d7017 3,40-44,52-53
+core/langchain-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/langchain-decorator/package.json
+  h_60f8fe3d1d7017 3,39-42
+core/lifecycle/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/lifecycle/package.json
+  h_60f8fe3d1d7017 3,42-43
+core/loader/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/loader/package.json
+  h_60f8fe3d1d7017 3,39-41
+core/mcp-client/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/mcp-client/package.json
+  h_60f8fe3d1d7017 3
+core/metadata/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/metadata/package.json
+  h_60f8fe3d1d7017 3,38-41
+core/orm-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/orm-decorator/package.json
+  h_60f8fe3d1d7017 3,39-42
+core/runtime/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/runtime/package.json
+  h_60f8fe3d1d7017 3,39-43
+core/schedule-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/schedule-decorator/package.json
+  h_60f8fe3d1d7017 3,38-41
+core/standalone-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/standalone-decorator/package.json
+  h_60f8fe3d1d7017 3,39
+core/tegg/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/tegg/package.json
+  h_60f8fe3d1d7017 3,38-56
+core/test-util/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/test-util/package.json
+  h_60f8fe3d1d7017 3,38-42
+core/transaction-decorator/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/transaction-decorator/package.json
+  h_60f8fe3d1d7017 3,20-23
+core/types/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/types/package.json
+  h_60f8fe3d1d7017 3
+core/vitest/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/vitest/package.json
+  h_60f8fe3d1d7017 3
+core/websocket-runtime/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+core/websocket-runtime/package.json
+  h_60f8fe3d1d7017 4,42-43
+lerna.json
+  h_60f8fe3d1d7017 3
+plugin/ajv/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/ajv/package.json
+  h_60f8fe3d1d7017 13,51,56-58
+plugin/aop/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/aop/package.json
+  h_60f8fe3d1d7017 3,45-49,52-53
+plugin/common/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/common/package.json
+  h_60f8fe3d1d7017 3
+plugin/config/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/config/package.json
+  h_60f8fe3d1d7017 6,46
+plugin/controller/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/controller/package.json
+  h_60f8fe3d1d7017 10,51-52,54-59,73-75
+plugin/dal/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/dal/package.json
+  h_60f8fe3d1d7017 13,55,58-60
+plugin/dns-cache/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/dns-cache/package.json
+  h_60f8fe3d1d7017 9,65,69-70
+plugin/eventbus/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/eventbus/package.json
+  h_60f8fe3d1d7017 3,51-55,58-60
+plugin/langchain/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/langchain/package.json
+  h_60f8fe3d1d7017 13,58-67,81,83-85
+plugin/mcp-client/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/mcp-client/package.json
+  h_60f8fe3d1d7017 13,58-65,72,74-76
+plugin/mcp-proxy/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/mcp-proxy/package.json
+  h_60f8fe3d1d7017 3,54-55,67-72
+plugin/orm/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/orm/package.json
+  h_60f8fe3d1d7017 9,51-58,65,67-68
+plugin/schedule/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/schedule/package.json
+  h_60f8fe3d1d7017 10,52-59,62-64
+plugin/tegg/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+plugin/tegg/package.json
+  h_60f8fe3d1d7017 9,48-55,62
+standalone/service-worker/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+standalone/service-worker/package.json
+  h_60f8fe3d1d7017 4,44-52,64-65
+standalone/standalone/CHANGELOG.md
+  h_60f8fe3d1d7017 6-13
+standalone/standalone/package.json
+  h_60f8fe3d1d7017 4,41-51,57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7c0b44f8e5994e703a668306fbf01026d10b3258",
+  "prompts": {},
+  "humans": {
+    "h_60f8fe3d1d7017": {
+      "author": "akitasummer <akitasummer@outlook.com>"
+    }
+  }
+}

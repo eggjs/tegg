@@ -1,0 +1,37 @@
+plugin/mcp-proxy/test/proxy.test.ts
+  s_7c00004d9b03f2::t_b114a9bea80f8d 169-170
+  s_7c00004d9b03f2::t_bd0084c0217ece 105,127,129,154
+  s_7c00004d9b03f2::t_d7435c97048967 9,109-126,128,130-153,155-168
+plugin/mcp-proxy/test/fixtures/apps/mcp-proxy/app/controller/app.ts
+  s_7c00004d9b03f2::t_d7435c97048967 133,251
+  s_7c00004d9b03f2::t_bd0084c0217ece 305,307
+  s_7c00004d9b03f2::t_0fc8b2331232ff 136
+  s_7c00004d9b03f2::t_c150cb0f4ad0ce 306
+plugin/mcp-proxy/index.ts
+  s_7c00004d9b03f2::t_c150cb0f4ad0ce 2,272-273,276,373
+  s_7c00004d9b03f2::t_15f6e9ad711d04 13,289-290,364-370,380-388,406,410,446-448,450,455-456,458-459,461,465-471,473,475-477,481,485-487
+  s_7c00004d9b03f2::t_bd0084c0217ece 1,21,372,374-379
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f7eee0252dbba6d69929e9879aa3caadf0aecb6c",
+  "prompts": {},
+  "sessions": {
+    "s_7c00004d9b03f2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25fad-c351-7292-9495-654cfeec776f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "akitasummer <akitasummer@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0fc8b2331232ff": 29,
+    "t_15f6e9ad711d04": 27,
+    "t_bd0084c0217ece": 29,
+    "t_c150cb0f4ad0ce": 29,
+    "t_d7435c97048967": 27
+  }
+}
