@@ -1,0 +1,27 @@
+core/agent-runtime/index.ts
+  s_e807be50b300c8::t_e224e374a328f1 14
+core/agent-runtime/src/AgentRuntime.ts
+  s_e807be50b300c8::t_b431e557df5cfb 38,59-65,462,479-489,491,507-508,566,568,571-581,583-585,590-596,598-599,604-605,608-609,612-614,616,621-623,627,630-641,643,645-655,657-659,666-678,911,929-930,932-934,1013-1014,1016,1028-1031,1034,1039-1043
+core/agent-runtime/src/StreamPersistence.ts
+  s_e807be50b300c8::t_dd29397ac9ff81 1-131
+core/agent-runtime/test/AgentRuntime.test.ts
+  s_e807be50b300c8::t_8036dc6510a572 2,526-760
+core/agent-runtime/test/AgentRuntime.v2.test.ts
+  s_e807be50b300c8::t_63185fd0b9d56f 79,91,252-258
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "acf2999fca814df057490d2b9023380b4dcbd817",
+  "prompts": {},
+  "sessions": {
+    "s_e807be50b300c8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27790-e47e-7022-8cb7-8ba33b8071ff",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "闰明 <jiarui.ljr@antgroup.com>"
+    }
+  }
+}
