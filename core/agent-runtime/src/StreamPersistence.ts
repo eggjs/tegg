@@ -64,6 +64,7 @@ export class StreamPersistence {
   private nextSeq = 0;
   private writtenBytes = 0;
   private replayable = true;
+  private historyStarted = false;
   private readonly pendingPath: string;
   failure?: Error;
 
@@ -115,14 +116,15 @@ export class StreamPersistence {
     }
   }
 
-  async save(messages: AgentMessage[], first: boolean): Promise<void> {
+  async save(messages: AgentMessage[]): Promise<void> {
     // An event failure aborts further execution, but does not invalidate the
     // current committed message. Only a failed history append blocks it.
     if (this.messages.failure) throw this.messages.failure;
-    if (first) {
+    if (!this.historyStarted) {
       // Keep the input and the first committed messages in one awaited append.
       try {
         await this.append(messages);
+        this.historyStarted = true;
       } catch (err) {
         this.failure ??= err instanceof Error ? err : new Error(String(err));
         throw this.failure;
@@ -150,17 +152,23 @@ export class StreamPersistence {
   /** Called only after both queues have settled and the run status is known. */
   async finish(type: string, data: unknown, settled: () => Promise<void>): Promise<void> {
     const event = { seq: ++this.nextSeq, type, data, ts: Date.now() };
+    let written = false;
     try {
       // A failed event batch leaves a gap, so no later event can be published.
       if (this.events.failure) return;
       await this.writeEvents(JSON.stringify(event) + '\n');
+      written = true;
     } finally {
       await settled();
       // Publish only a confirmed prefix. File-only readers (including other
       // processes) cannot observe a pending batch or an early terminal event.
-      if (this.replayable) await fs.rename(this.pendingPath, this.path);
-      else await fs.unlink(this.pendingPath).catch(() => undefined);
+      try {
+        if (this.replayable) await fs.rename(this.pendingPath, this.path);
+        else await fs.unlink(this.pendingPath).catch(() => undefined);
+      } finally {
+        // A failed rename disables file replay, not the confirmed live event.
+        if (written) this.publish(event);
+      }
     }
-    this.publish(event);
   }
 }

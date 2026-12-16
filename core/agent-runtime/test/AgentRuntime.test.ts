@@ -928,6 +928,84 @@ describe('test/AgentRuntime.test.ts', () => {
       assert(duringCleanup instanceof AgentNotFoundError);
     });
 
+    it('stops the watchdog before draining an uncommitted executor', async () => {
+      const original = fs.appendFile;
+      const blocked = gate();
+      const exited = gate();
+      executor.isSessionCommitted = () => false;
+      executor.execRun = async function* () {
+        yield message(1);
+        exited.release();
+      };
+      const owner = new AgentRuntime({
+        executor, store, logger: console as unknown as AgentRuntimeOptions['logger'], cancelCommitTimeoutMs: 150,
+      });
+      let runId = '';
+      fs.appendFile = async (path, data, options) => {
+        if (String(data).includes('"type":"assistant"')) await blocked.wait;
+        await original(path, data, options);
+      };
+      try {
+        const stream = owner.streamRun(input, new MockSSEWriter(), {
+          asyncPersistence(id) {
+            runId = id;
+            return true;
+          },
+        });
+        await exited.wait;
+        const cancel = owner.cancelRun(runId);
+        await waitForRunStatus(store, runId, RunStatus.Cancelling);
+        await setTimeout(200);
+        blocked.release();
+        const [ result ] = await Promise.all([ cancel, stream ]);
+        assert.equal(result.status, RunStatus.Cancelled);
+      } finally {
+        blocked.release();
+        fs.appendFile = original;
+        await owner.destroy();
+      }
+    });
+
+    it('delivers a confirmed terminal event if publishing the replay file fails', async () => {
+      const original = fs.rename;
+      fs.rename = async () => {
+        throw new Error('cannot publish');
+      };
+      try {
+        const writer = new MockSSEWriter();
+        await runtime.streamRun(input, writer, { asyncPersistence: true });
+        const { runId } = (writer.events[0].data as StreamEvent).data as { runId: string };
+        await runtime.waitForPendingTasks();
+        assert.equal(writer.events[writer.events.length - 1].event, 'done');
+        assert.equal((await store.getRun(runId)).status, RunStatus.Completed);
+        await assert.rejects(runtime.getRunStream(runId, new MockSSEWriter()), AgentNotFoundError);
+      } finally {
+        fs.rename = original;
+      }
+    });
+
+    it('prevents two settlement callbacks from waiting on each other', async () => {
+      const both = gate();
+      const ids: string[] = [];
+      const errors: unknown[] = [];
+      const run = () => runtime.streamRun({ input: { messages: [] } }, new MockSSEWriter(), {
+        asyncPersistence: true,
+        async onPersistenceSettled(id) {
+          ids.push(id);
+          if (ids.length === 2) both.release();
+          await both.wait;
+          try {
+            await runtime.getRunStream(ids.find(other => other !== id)!, new MockSSEWriter());
+          } catch (error) {
+            errors.push(error);
+          }
+        },
+      });
+      await Promise.all([ run(), run() ]);
+      assert.equal(errors.length, 2);
+      for (const error of errors) assert(error instanceof AgentConflictError);
+    });
+
     it('observes a commit before a large event waits for disk', async () => {
       const started = gate();
       const blocked = gate();

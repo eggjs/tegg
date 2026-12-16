@@ -104,6 +104,29 @@ function withoutEggExt(msg: unknown): unknown {
 }
 
 describe('AgentRuntime V2 contract', () => {
+  it('awaits the first durable append after a transient commit with empty input', async () => {
+    const store = new OSSAgentStore({ client: new MapStorageClient() });
+    let written = false;
+    let advancedBeforeWrite = false;
+    store.appendMessages = async () => {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      written = true;
+    };
+    const executor: AgentExecutor = {
+      async* execRun() {
+        yield v2({ eventType: 'init', persistence: 'transient', sessionCommitted: true, payload: {} });
+        yield v2({ eventType: 'message', persistence: 'durable', payload: { text: 'hello' } });
+        advancedBeforeWrite = !written;
+      },
+    };
+    const runtime = new AgentRuntime({ executor, store, logger: silentLogger });
+    const writer = new CaptureWriter();
+    await runtime.streamRun({ input: { messages: [] } }, writer, { asyncPersistence: true });
+    assert(written);
+    assert(!advancedBeforeWrite);
+    assert.equal(writer.events[writer.events.length - 1].event, 'done');
+  });
+
   describe('isRuntimeMessage', () => {
     it('recognises a V2 envelope', () => {
       assert.ok(isRuntimeMessage(v2({ eventType: 'x', persistence: 'durable', payload: {} })));
