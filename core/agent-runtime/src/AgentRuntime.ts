@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { EventEmitter } from 'node:events';
 import { appendFileSync, createReadStream, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -59,9 +60,17 @@ interface RunEventBuffer {
 }
 
 export interface StreamRunOptions {
-  /** Opt in after run creation and before the first event. Defaults to false. */
+  /**
+   * Opt in after run creation and before the first event. Defaults to false.
+   * Route live reconnects to the owning runtime. Other instances can replay
+   * the file only after writes and the owner's settlement callback finish.
+   */
   asyncPersistence?: boolean | ((runId: string, threadId: string) => boolean);
-  /** Async runs only. Called once after writes settle, before publishing the terminal event. */
+  /**
+   * Async runs only. Called once after writes settle, before publishing the
+   * terminal event. Status reads are safe. Waiting on this run (including
+   * cancellation, replay, shutdown or a wait for all tasks) rejects.
+   */
   onPersistenceSettled?: (runId: string) => void | Promise<void>;
 }
 
@@ -129,6 +138,8 @@ interface RunTaskState {
   /** True once the executor has reported (or the heuristic has detected) that
    *  its session is safely persisted and the run can be cancelled cleanly. */
   committed: boolean;
+  /** An async executor can finish before its writes and settlement callback. */
+  executionEnded?: boolean;
   /** Emits 'commit' the first time committed flips to true, and 'end' when the
    *  task's execution finally finishes (success, failure, or abort). */
   emitter: EventEmitter;
@@ -161,6 +172,7 @@ export class AgentRuntime {
   private executor: AgentExecutor;
   private logger: EggLogger;
   private cancelCommitTimeoutMs: number;
+  private settlement?: AsyncLocalStorage<string>;
 
   constructor(options: AgentRuntimeOptions) {
     this.executor = options.executor;
@@ -514,7 +526,7 @@ export class AgentRuntime {
         .catch(err => this.logger.error('[AgentRuntime] failed to end event stream:', err))
       : this.executeStreamBackground(input, run.id, threadId, rb, buffer, task);
     execution.finally(() => {
-      task.emitter.emit('end');
+      if (!task.executionEnded) task.emitter.emit('end');
       resolveTask();
       this.runningTasks.delete(run.id);
       this.runBuffers.delete(run.id);
@@ -532,6 +544,7 @@ export class AgentRuntime {
   async getRunStream(runId: string, writer: SSEWriter, lastSeq = 0): Promise<void> {
     const buffer = this.runBuffers.get(runId);
     if (buffer) {
+      if (buffer.asyncPersistence) this.assertCanWait(runId);
       await this.streamEventsToWriter(buffer, writer, lastSeq);
       return;
     }
@@ -767,11 +780,17 @@ export class AgentRuntime {
         }
       }
     } finally {
+      // Stop the commit watchdog even if cancellation prevented startup.
+      // task.promise still covers the terminal write and owner cleanup.
+      task.executionEnded = true;
+      task.emitter.emit('end');
       try {
         // A terminal event failure must not change a completed run to failed.
         await persistence.finish(terminal.type, terminal.data, async () => {
+          if (!options.onPersistenceSettled) return;
           try {
-            await options.onPersistenceSettled?.(runId);
+            this.settlement ??= new AsyncLocalStorage<string>();
+            await this.settlement.run(runId, () => options.onPersistenceSettled?.(runId));
           } catch (callbackErr) {
             // Already persisted: live and replay clients must see the same event.
             this.logger.error('[AgentRuntime] stream settlement callback failed:', callbackErr);
@@ -1211,7 +1230,7 @@ export class AgentRuntime {
 
     try {
       if (lastSeq < replayThrough) {
-        const source = createReadStream(buffer.filePath);
+        const source = await StreamPersistence.openReplay(buffer.filePath);
         try {
           for await (const event of this.readEventsFromFile(buffer.filePath, lastSeq, source)) {
             if (writer.closed) return;
@@ -1291,6 +1310,7 @@ export class AgentRuntime {
    * actually written.
    */
   async cancelRun(runId: string): Promise<RunObject> {
+    this.assertCanWait(runId);
     const run = await this.store.getRun(runId);
     if (AgentRuntime.TERMINAL_RUN_STATUSES.has(run.status)) {
       throw new AgentConflictError(`Cannot cancel run with status '${run.status}'`);
@@ -1301,7 +1321,7 @@ export class AgentRuntime {
 
     const task = this.runningTasks.get(runId);
     if (task) {
-      if (!task.committed) {
+      if (!task.committed && !task.executionEnded) {
         this.logger.info(
           '[AgentRuntime] cancelRun %s holding up to %dms for executor session to commit',
           runId,
@@ -1353,7 +1373,15 @@ export class AgentRuntime {
     return rb.snapshot();
   }
 
+  private assertCanWait(runId?: string): void {
+    const current = this.settlement?.getStore();
+    if (current && (runId === undefined || runId === current) && this.runningTasks.has(current)) {
+      throw new AgentConflictError('A settlement callback cannot wait for its own run');
+    }
+  }
+
   async waitForPendingTasks(): Promise<void> {
+    this.assertCanWait();
     if (this.runningTasks.size) {
       const pending = Array.from(this.runningTasks.values()).map(t => t.promise);
       await Promise.allSettled(pending);
@@ -1361,10 +1389,12 @@ export class AgentRuntime {
   }
 
   async destroy(): Promise<void> {
+    this.assertCanWait();
     for (const task of this.runningTasks.values()) {
       task.abortController.abort();
     }
     await this.waitForPendingTasks();
+    this.settlement?.disable();
 
     for (const buffer of this.runBuffers.values()) {
       buffer.emitter.removeAllListeners();

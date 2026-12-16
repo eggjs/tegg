@@ -768,6 +768,146 @@ describe('test/AgentRuntime.test.ts', () => {
       }
     });
 
+    it('stops waiting for a commit before settling a run cancelled during startup', async () => {
+      const original = fs.appendFile;
+      const started = gate();
+      const blocked = gate();
+      const settling = gate();
+      const released = gate();
+      let runId = '';
+      let executed = false;
+      executor.execRun = async function* () {
+        executed = true;
+        yield message(1);
+      };
+      const owner = new AgentRuntime({
+        executor, store, logger: console as unknown as AgentRuntimeOptions['logger'], cancelCommitTimeoutMs: 150,
+      });
+      fs.appendFile = async (path, data, options) => {
+        started.release();
+        await blocked.wait;
+        await original(path, data, options);
+      };
+      try {
+        const stream = owner.streamRun(input, new MockSSEWriter(), {
+          asyncPersistence(id) {
+            runId = id;
+            return true;
+          },
+          async onPersistenceSettled() {
+            settling.release();
+            await released.wait;
+          },
+        });
+        await started.wait;
+        let finished = false;
+        const cancel = owner.cancelRun(runId).finally(() => {
+          finished = true;
+        });
+        await waitForRunStatus(store, runId, RunStatus.Cancelling);
+        blocked.release();
+        await settling.wait;
+        await setTimeout(200);
+        const returnedEarly = finished;
+        released.release();
+        const [ result ] = await Promise.all([ cancel, stream ]);
+        assert(!returnedEarly);
+        assert(!executed);
+        assert.equal(result.status, RunStatus.Cancelled);
+      } finally {
+        blocked.release();
+        released.release();
+        fs.appendFile = original;
+        await owner.destroy();
+      }
+    });
+
+    it('rejects settlement waits on the same task but allows status reads', async () => {
+      const errors: unknown[] = [];
+      let status: RunStatus | undefined;
+      await runtime.streamRun(input, new MockSSEWriter(), {
+        asyncPersistence: true,
+        async onPersistenceSettled(id) {
+          status = (await runtime.getRun(id)).status;
+          for (const wait of [
+            () => runtime.waitForPendingTasks(),
+            () => runtime.getRunStream(id, new MockSSEWriter()),
+            () => runtime.cancelRun(id),
+            () => runtime.destroy(),
+          ]) {
+            try {
+              await wait();
+            } catch (error) {
+              errors.push(error);
+            }
+          }
+        },
+      });
+      assert.equal(status, RunStatus.Completed);
+      assert.equal(errors.length, 4);
+      for (const error of errors) assert(error instanceof AgentConflictError);
+      await runtime.waitForPendingTasks();
+    });
+
+    it('keeps the file private until settlement, including during a live reconnect', async () => {
+      const other = new AgentRuntime({ executor, store, logger: console as unknown as AgentRuntimeOptions['logger'] });
+      const settling = gate();
+      const released = gate();
+      const writer = new MockSSEWriter();
+      let runId = '';
+      const stream = runtime.streamRun(input, writer, {
+        asyncPersistence: true,
+        async onPersistenceSettled(id) {
+          runId = id;
+          settling.release();
+          await released.wait;
+        },
+      });
+      try {
+        await settling.wait;
+        await assert.rejects(other.getRunStream(runId, new MockSSEWriter()), AgentNotFoundError);
+        const live = new MockSSEWriter();
+        const reconnect = runtime.getRunStream(runId, live);
+        released.release();
+        await Promise.all([ stream, reconnect ]);
+        const replay = new MockSSEWriter();
+        await other.getRunStream(runId, replay);
+        assert.deepStrictEqual(live.events, writer.events);
+        assert.deepStrictEqual(replay.events, writer.events);
+      } finally {
+        released.release();
+        await stream;
+      }
+    });
+
+    it('refuses file replay if an unconfirmed append cannot be rolled back', async () => {
+      const original = fs.appendFile;
+      const truncate = fs.truncate;
+      let runId = '';
+      fs.appendFile = async (path, data, options) => {
+        await original(path, data, options);
+        if (String(data).includes('"type":"assistant"')) throw new Error('ambiguous append');
+      };
+      fs.truncate = async () => {
+        throw new Error('rollback failed');
+      };
+      try {
+        const writer = new MockSSEWriter();
+        await runtime.streamRun(input, writer, {
+          asyncPersistence: true,
+          onPersistenceSettled(id) {
+            runId = id;
+          },
+        });
+        await runtime.waitForPendingTasks();
+        assert.deepStrictEqual(writer.events.map(e => e.event), [ 'run_created' ]);
+        await assert.rejects(runtime.getRunStream(runId, new MockSSEWriter()), AgentNotFoundError);
+      } finally {
+        fs.truncate = truncate;
+        fs.appendFile = original;
+      }
+    });
+
     it('observes a commit before a large event waits for disk', async () => {
       const started = gate();
       const blocked = gate();

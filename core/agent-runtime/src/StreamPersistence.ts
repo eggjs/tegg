@@ -1,4 +1,5 @@
-import { promises as fs } from 'node:fs';
+import { once } from 'node:events';
+import { createReadStream, promises as fs } from 'node:fs';
 
 import type { AgentMessage, StreamEvent } from '@eggjs/tegg-types/agent-runtime';
 
@@ -61,6 +62,8 @@ export class StreamPersistence {
   private readonly events: WriteQueue;
   private nextSeq = 0;
   private writtenBytes = 0;
+  private replayable = true;
+  private readonly pendingPath: string;
   failure?: Error;
 
   constructor(
@@ -69,6 +72,7 @@ export class StreamPersistence {
     private readonly publish: (event: StreamEvent) => void,
     abort: AbortController,
   ) {
+    this.pendingPath = path + '.pending';
     const onFailure = (error: Error) => {
       this.failure ??= error;
       abort.abort();
@@ -80,13 +84,30 @@ export class StreamPersistence {
     }, onFailure);
   }
 
+  /** The owner can replay confirmed events while the public file is still hidden. */
+  static async openReplay(path: string): Promise<ReturnType<typeof createReadStream>> {
+    const source = createReadStream(path + '.pending');
+    try {
+      await once(source, 'open');
+      return source;
+    } catch (err) {
+      // The final rename may have won the race with opening the pending file.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      return createReadStream(path);
+    }
+  }
+
   private async writeEvents(lines: string): Promise<void> {
     try {
-      await fs.appendFile(this.path, lines);
+      await fs.appendFile(this.pendingPath, lines);
       this.writtenBytes += Buffer.byteLength(lines);
     } catch (err) {
       // Do not expose a partial batch on subsequent file-only replays.
-      await fs.truncate(this.path, this.writtenBytes).catch(() => undefined);
+      try {
+        await fs.truncate(this.pendingPath, this.writtenBytes);
+      } catch {
+        this.replayable = false;
+      }
       throw err;
     }
   }
@@ -132,6 +153,10 @@ export class StreamPersistence {
       await this.writeEvents(JSON.stringify(event) + '\n');
     } finally {
       await settled();
+      // Publish only a confirmed prefix. File-only readers (including other
+      // processes) cannot observe a pending batch or an early terminal event.
+      if (this.replayable) await fs.rename(this.pendingPath, this.path);
+      else await fs.unlink(this.pendingPath).catch(() => undefined);
     }
     this.publish(event);
   }
