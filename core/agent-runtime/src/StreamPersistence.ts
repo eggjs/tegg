@@ -66,6 +66,7 @@ export class StreamPersistence {
   private replayable = true;
   private historyStarted = false;
   private readonly pendingPath: string;
+  private readonly onFailure: (error: Error) => void;
   failure?: Error;
 
   constructor(
@@ -75,15 +76,15 @@ export class StreamPersistence {
     abort: AbortController,
   ) {
     this.pendingPath = path + '.pending';
-    const onFailure = (error: Error) => {
+    this.onFailure = error => {
       this.failure ??= error;
       abort.abort();
     };
-    this.messages = new WriteQueue(64, batch => append(batch.map(line => JSON.parse(line))), onFailure);
+    this.messages = new WriteQueue(64, batch => append(batch.map(line => JSON.parse(line))), this.onFailure);
     this.events = new WriteQueue(256, async batch => {
       await this.writeEvents(batch.join(''));
       for (const line of batch) publish(JSON.parse(line));
-    }, onFailure);
+    }, this.onFailure);
   }
 
   /** The owner can replay confirmed events while the public file is still hidden. */
@@ -126,7 +127,7 @@ export class StreamPersistence {
         await this.append(messages);
         this.historyStarted = true;
       } catch (err) {
-        this.failure ??= err instanceof Error ? err : new Error(String(err));
+        this.onFailure(err instanceof Error ? err : new Error(String(err)));
         throw this.failure;
       }
       return;

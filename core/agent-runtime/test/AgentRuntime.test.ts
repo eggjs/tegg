@@ -701,7 +701,16 @@ describe('test/AgentRuntime.test.ts', () => {
     });
 
     it('does not retry ambiguous writes and fails the run', async () => {
+      const original = executor.execRun;
       for (const failAt of [ 1, 2 ]) {
+        let abortedOnExit = false;
+        executor.execRun = async function* (request, signal) {
+          try {
+            yield* original(request, signal);
+          } finally {
+            abortedOnExit = signal?.aborted === true;
+          }
+        };
         let calls = 0;
         store.appendMessages = async () => {
           if (++calls === failAt) throw new Error('ambiguous append');
@@ -715,6 +724,7 @@ describe('test/AgentRuntime.test.ts', () => {
           },
         });
         assert.equal(calls, failAt);
+        if (failAt === 1) assert(abortedOnExit, 'notify the executor before closing its iterator');
         assert.equal((await store.getRun(runId)).status, RunStatus.Failed);
         assert.equal(writer.events[writer.events.length - 1]?.event, 'error');
       }
