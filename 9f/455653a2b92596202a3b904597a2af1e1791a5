@@ -1,0 +1,29 @@
+core/agent-runtime/src/AgentRuntime.ts
+  s_686375460a1b39::t_31766e4a243bfb 53-54,464,482-490,492-494,512-522,573-670,675,685,687-696,706-715,721,735,743,750-752,755,762,772-779,1097-1150,1152-1183,1187,1189-1190,1193,1214-1225
+core/agent-runtime/test/AgentRuntime.test.ts
+  s_e807be50b300c8::t_b47d41df4b7da7 2,526-608
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9f455653a2b92596202a3b904597a2af1e1791a5",
+  "prompts": {},
+  "sessions": {
+    "s_686375460a1b39": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2726f-188d-7a11-abdf-c4acd2b5a352",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "闰明 <jiarui.ljr@antgroup.com>"
+    },
+    "s_e807be50b300c8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27790-e47e-7022-8cb7-8ba33b8071ff",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "闰明 <jiarui.ljr@antgroup.com>"
+    }
+  }
+}
