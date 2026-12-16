@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import type { EventEmitter } from 'node:events';
 import fsSync, { promises as fs } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 
@@ -553,7 +554,13 @@ describe('test/AgentRuntime.test.ts', () => {
         store.appendMessages = async (_, messages) => {
           calls.push(messages.map(m => m.type));
           if (calls.length === 1) {
-            await setTimeout(0);
+            // Release the failed append after live subscription. A timer can
+            // fire between the legacy reader's initial EOF and its done check.
+            const { runBuffers } = runtime as unknown as { runBuffers: Map<string, { emitter: EventEmitter }> };
+            const [ buffer ] = runBuffers.values();
+            if (!buffer.emitter.listenerCount('event')) {
+              await new Promise<void>(resolve => buffer.emitter.once('newListener', () => resolve()));
+            }
             firstFinished = true;
             throw new Error('first append failed');
           }
@@ -883,6 +890,8 @@ describe('test/AgentRuntime.test.ts', () => {
     it('refuses file replay if an unconfirmed append cannot be rolled back', async () => {
       const original = fs.appendFile;
       const truncate = fs.truncate;
+      const unlink = fs.unlink;
+      let duringCleanup: unknown;
       let runId = '';
       fs.appendFile = async (path, data, options) => {
         await original(path, data, options);
@@ -890,6 +899,15 @@ describe('test/AgentRuntime.test.ts', () => {
       };
       fs.truncate = async () => {
         throw new Error('rollback failed');
+      };
+      fs.unlink = async path => {
+        await unlink(path);
+        // The pending file is already gone but the owner still has a buffer.
+        try {
+          await runtime.getRunStream(runId, new MockSSEWriter());
+        } catch (error) {
+          duringCleanup = error;
+        }
       };
       try {
         const writer = new MockSSEWriter();
@@ -903,9 +921,11 @@ describe('test/AgentRuntime.test.ts', () => {
         assert.deepStrictEqual(writer.events.map(e => e.event), [ 'run_created' ]);
         await assert.rejects(runtime.getRunStream(runId, new MockSSEWriter()), AgentNotFoundError);
       } finally {
+        fs.unlink = unlink;
         fs.truncate = truncate;
         fs.appendFile = original;
       }
+      assert(duringCleanup instanceof AgentNotFoundError);
     });
 
     it('observes a commit before a large event waits for disk', async () => {

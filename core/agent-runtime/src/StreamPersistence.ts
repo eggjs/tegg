@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { createReadStream, promises as fs } from 'node:fs';
 
 import type { AgentMessage, StreamEvent } from '@eggjs/tegg-types/agent-runtime';
+import { AgentNotFoundError } from '@eggjs/tegg-types/agent-runtime';
 
 const MAX_BYTES = 512 * 1024;
 
@@ -86,15 +87,17 @@ export class StreamPersistence {
 
   /** The owner can replay confirmed events while the public file is still hidden. */
   static async openReplay(path: string): Promise<ReturnType<typeof createReadStream>> {
-    const source = createReadStream(path + '.pending');
-    try {
-      await once(source, 'open');
-      return source;
-    } catch (err) {
-      // The final rename may have won the race with opening the pending file.
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-      return createReadStream(path);
+    // A final rename or a failed rollback can race with a live reconnect.
+    for (const name of [ path + '.pending', path ]) {
+      const source = createReadStream(name);
+      try {
+        await once(source, 'open');
+        return source;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      }
     }
+    throw new AgentNotFoundError('Run event stream not found');
   }
 
   private async writeEvents(lines: string): Promise<void> {
