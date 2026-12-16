@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import { promises as fs } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 
 import type {
@@ -519,6 +520,241 @@ describe('test/AgentRuntime.test.ts', () => {
       assert.equal(thread.messages.length, 2);
       assert.equal(thread.messages[0].type, 'user');
       assert.equal(thread.messages[1].type, 'assistant');
+    });
+  });
+
+  describe('async stream persistence', () => {
+    const input: CreateRunInput = { input: { messages: [{ role: 'user', content: 'Hi' }] } };
+    const message = (id: number) => ({
+      type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: String(id) }] },
+    }) as SDKAssistantMessage;
+
+    function gate() {
+      let release!: () => void;
+      const wait = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return { wait, release };
+    }
+
+    it('awaits the first append, then merges subsequent writes and settles before done', async () => {
+      const first = gate();
+      const second = gate();
+      const started = gate();
+      const yielded = gate();
+      let count = 0;
+      executor.execRun = async function* () {
+        for (let i = 0; i < 6; i++) {
+          count++;
+          yield message(i);
+        }
+        yielded.release();
+      };
+      const batches: AgentMessage[][] = [];
+      store.appendMessages = async (_, batch) => {
+        batches.push(batch);
+        started.release();
+        if (batches.length === 1) await first.wait;
+        if (batches.length === 2) await second.wait;
+      };
+      const writer = new MockSSEWriter();
+      let settled = 0;
+      const streaming = runtime.streamRun(input, writer, {
+        asyncPersistence: true,
+        async onPersistenceSettled(id) {
+          assert.equal((await store.getRun(id)).status, RunStatus.Completed);
+          assert(!writer.events.some(e => e.event === 'done'));
+          settled++;
+        },
+      });
+      await started.wait;
+      assert.equal(count, 1);
+      assert.equal(writer.events[0].event, 'run_created');
+      first.release();
+      await yielded.wait;
+      assert.equal(batches.length, 2);
+      assert.equal(settled, 0);
+      second.release();
+      await streaming;
+      assert.deepStrictEqual(batches.map(batch => batch.length), [ 2, 1, 4 ]);
+      assert.deepStrictEqual(batches.flat().slice(1), Array.from({ length: 6 }, (_, i) => message(i)));
+      assert.equal(settled, 1);
+      assert.equal(writer.events.at(-1)?.event, 'done');
+    });
+
+    it('bounds in-flight messages and serializes oversized items', async () => {
+      for (const large of [ false, true ]) {
+        const blocked = gate();
+        const started = gate();
+        let count = 0;
+        let writes = 0;
+        executor.execRun = async function* () {
+          for (let i = 0; i < 70; i++) {
+            count++;
+            yield large && i === 1 ? { ...message(i), padding: 'x'.repeat(524288) } : message(i);
+          }
+        };
+        store.appendMessages = async () => {
+          if (++writes === 2) {
+            started.release();
+            await blocked.wait;
+          }
+        };
+        const stream = runtime.streamRun(input, new MockSSEWriter(), { asyncPersistence: true });
+        await started.wait;
+        await setTimeout(20);
+        assert.equal(count, large ? 2 : 65);
+        blocked.release();
+        await stream;
+        assert.equal(count, 70);
+      }
+    });
+
+    it('does not retry ambiguous writes and fails the run', async () => {
+      for (const failAt of [ 1, 2 ]) {
+        let calls = 0;
+        store.appendMessages = async () => {
+          if (++calls === failAt) throw new Error('ambiguous append');
+        };
+        let runId = '';
+        const writer = new MockSSEWriter();
+        await runtime.streamRun(input, writer, {
+          asyncPersistence: true,
+          onPersistenceSettled(id) {
+            runId = id;
+          },
+        });
+        assert.equal(calls, failAt);
+        assert.equal((await store.getRun(runId)).status, RunStatus.Failed);
+        assert.equal(writer.events.at(-1)?.event, 'error');
+      }
+    });
+
+    it('keeps uncommitted failure history empty and forces it only on success', async () => {
+      executor.isSessionCommitted = () => false;
+      const batches: AgentMessage[][] = [];
+      store.appendMessages = async (_, batch) => {
+        batches.push(batch);
+      };
+      executor.execRun = async function* () {
+        yield message(1);
+        throw new Error('executor failed');
+      };
+      await runtime.streamRun(input, new MockSSEWriter(), { asyncPersistence: true });
+      assert.equal(batches.length, 0);
+      executor.execRun = async function* () {
+        yield message(2);
+      };
+      await runtime.streamRun(input, new MockSSEWriter(), { asyncPersistence: true });
+      assert.equal(batches.length, 1);
+      assert.deepStrictEqual(batches[0].slice(1), [ message(2) ]);
+    });
+
+    it('waits for outstanding writes on cancellation and shutdown', async () => {
+      for (const shutdown of [ false, true ]) {
+        const blocked = gate();
+        const started = gate();
+        const writer = new MockSSEWriter();
+        let calls = 0;
+        let runId = '';
+        store.appendMessages = async () => {
+          if (++calls === 2) {
+            started.release();
+            await blocked.wait;
+          }
+        };
+        let settled = 0;
+        const streaming = runtime.streamRun(input, writer, {
+          asyncPersistence(id) {
+            runId = id;
+            return true;
+          },
+          onPersistenceSettled() {
+            settled++;
+          },
+        });
+        await started.wait;
+        const stopping = shutdown ? runtime.destroy() : runtime.cancelRun(runId);
+        await setTimeout(10);
+        assert.equal(settled, 0);
+        blocked.release();
+        await Promise.all([ streaming, stopping ]);
+        assert.equal(settled, 1);
+        assert.equal((await store.getRun(runId)).status, RunStatus.Cancelled);
+        assert.equal(writer.events.at(-1)?.event, 'error');
+      }
+    });
+
+    it('replays only confirmed events and catches up after disconnect without duplicates', async () => {
+      const original = fs.appendFile;
+      const blocked = gate();
+      const started = gate();
+      let runId = '';
+      let writes = 0;
+      fs.appendFile = async (path, data, options) => {
+        await original(path, data, options);
+        if (++writes === 2) {
+          started.release();
+          await blocked.wait;
+        }
+      };
+      try {
+        const initial = new MockSSEWriter();
+        const stream = runtime.streamRun(input, initial, {
+          asyncPersistence(id) {
+            runId = id;
+            return true;
+          },
+        });
+        await started.wait;
+        initial.simulateClose();
+        const next = new MockSSEWriter();
+        const resumed = runtime.getRunStream(runId, next, 1);
+        await setTimeout(10);
+        assert.equal(next.events.length, 0);
+        const full = new MockSSEWriter();
+        const replay = runtime.getRunStream(runId, full);
+        blocked.release();
+        await Promise.all([ stream, resumed, replay ]);
+        const seqs = (writer: MockSSEWriter) => writer.events.map(e => (e.data as StreamEvent).seq);
+        assert.deepStrictEqual(seqs(initial), [ 1 ]);
+        assert.deepStrictEqual(seqs(next), [ 2, 3, 4 ]);
+        assert.deepStrictEqual(seqs(full), [ 1, 2, 3, 4 ]);
+        assert.deepStrictEqual(full.events.slice(1), next.events);
+      } finally {
+        blocked.release();
+        fs.appendFile = original;
+      }
+    });
+
+    it('does not publish a failed event batch or change a completed run if done fails', async () => {
+      const original = fs.appendFile;
+      try {
+        for (const failType of [ 'run_created', 'assistant', 'done' ]) {
+          let runId = '';
+          let settled = 0;
+          fs.appendFile = async (path, data, options) => {
+            await original(path, data, options);
+            if (JSON.parse(String(data).split('\n')[0]).type === failType) throw new Error('disk error');
+          };
+          const writer = new MockSSEWriter();
+          await runtime.streamRun(input, writer, {
+            asyncPersistence: true,
+            onPersistenceSettled(id) {
+              runId = id;
+              settled++;
+            },
+          });
+          assert.equal(settled, 1);
+          assert.equal((await store.getRun(runId)).status, failType === 'done' ? RunStatus.Completed : RunStatus.Failed);
+          assert(!writer.events.some(e => e.event === 'done' || e.event === failType));
+          const replay = new MockSSEWriter();
+          await runtime.getRunStream(runId, replay);
+          assert.deepStrictEqual(replay.events, writer.events);
+        }
+      } finally {
+        fs.appendFile = original;
+      }
     });
   });
 

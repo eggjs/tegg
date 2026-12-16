@@ -1,0 +1,131 @@
+import { promises as fs } from 'node:fs';
+
+import type { AgentMessage, StreamEvent } from '@eggjs/tegg-types/agent-runtime';
+
+const MAX_BYTES = 512 * 1024;
+
+/** Single producer. Both limits include the batch currently being written. */
+class WriteQueue {
+  private readonly pending: string[] = [];
+  private active?: Promise<void>;
+  private count = 0;
+  private bytes = 0;
+  failure?: Error;
+
+  constructor(
+    private readonly limit: number,
+    private readonly write: (batch: string[]) => Promise<void>,
+    private readonly onFailure: (error: Error) => void,
+  ) {}
+
+  async add(line: string): Promise<void> {
+    const size = Buffer.byteLength(line);
+    if (this.bytes + size > MAX_BYTES) await this.active;
+    if (this.failure) throw this.failure;
+
+    this.pending.push(line);
+    this.count++;
+    this.bytes += size;
+    this.active ??= this.pump();
+    // A single oversized item runs alone. Do not pull another item until it finishes.
+    if (this.count >= this.limit || this.bytes >= MAX_BYTES) await this.drain();
+  }
+
+  private async pump(): Promise<void> {
+    try {
+      while (this.pending.length) {
+        const batch = this.pending.splice(0, 128);
+        await this.write(batch);
+        this.count -= batch.length;
+        for (const line of batch) this.bytes -= Buffer.byteLength(line);
+      }
+    } catch (err) {
+      // An append may have partially succeeded. Never retry the batch.
+      this.failure = err instanceof Error ? err : new Error(String(err));
+      this.pending.length = 0;
+      this.onFailure(this.failure);
+    } finally {
+      this.active = undefined;
+    }
+  }
+
+  async drain(): Promise<void> {
+    await this.active;
+    if (this.failure) throw this.failure;
+  }
+}
+
+/** Per-run writes. The replay cursor advances only after a complete append. */
+export class StreamPersistence {
+  private readonly messages: WriteQueue;
+  private readonly events: WriteQueue;
+  private nextSeq = 0;
+  private writtenBytes = 0;
+  failure?: Error;
+
+  constructor(
+    private readonly path: string,
+    private readonly append: (messages: AgentMessage[]) => Promise<void>,
+    private readonly publish: (event: StreamEvent) => void,
+    abort: AbortController,
+  ) {
+    const onFailure = (error: Error) => {
+      this.failure ??= error;
+      abort.abort();
+    };
+    this.messages = new WriteQueue(64, batch => append(batch.map(line => JSON.parse(line))), onFailure);
+    this.events = new WriteQueue(256, async batch => {
+      await this.writeEvents(batch.join(''));
+      for (const line of batch) publish(JSON.parse(line));
+    }, onFailure);
+  }
+
+  private async writeEvents(lines: string): Promise<void> {
+    try {
+      await fs.appendFile(this.path, lines);
+      this.writtenBytes += Buffer.byteLength(lines);
+    } catch (err) {
+      // Do not expose a partial batch on subsequent file-only replays.
+      await fs.truncate(this.path, this.writtenBytes).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  async save(messages: AgentMessage[], first: boolean): Promise<void> {
+    if (this.failure) throw this.failure;
+    if (first) {
+      // Keep the input and the first committed messages in one awaited append.
+      await this.append(messages);
+      return;
+    }
+    for (const message of messages) {
+      await this.messages.add(JSON.stringify(message));
+      if (this.failure) throw this.failure;
+    }
+  }
+
+  async send(type: string, data: unknown): Promise<void> {
+    if (this.failure) throw this.failure;
+    const line = JSON.stringify({ seq: this.nextSeq + 1, type, data, ts: Date.now() });
+    this.nextSeq++;
+    await this.events.add(line + '\n');
+  }
+
+  async drain(): Promise<void> {
+    await Promise.allSettled([ this.messages.drain(), this.events.drain() ]);
+    if (this.failure) throw this.failure;
+  }
+
+  /** Called only after both queues have settled and the run status is known. */
+  async finish(type: string, data: unknown, settled: () => Promise<void>): Promise<void> {
+    const event = { seq: ++this.nextSeq, type, data, ts: Date.now() };
+    try {
+      // A failed event batch leaves a gap, so no later event can be published.
+      if (this.events.failure) return;
+      await this.writeEvents(JSON.stringify(event) + '\n');
+    } finally {
+      await settled();
+    }
+    this.publish(event);
+  }
+}

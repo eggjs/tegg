@@ -76,7 +76,7 @@ function execRunOf(messages: Array<RuntimeMessage | AgentMessage>): AgentExecuto
   };
 }
 
-async function runV2(messages: Array<RuntimeMessage | AgentMessage>) {
+async function runV2(messages: Array<RuntimeMessage | AgentMessage>, asyncPersistence = false) {
   const store = new OSSAgentStore({ client: new MapStorageClient(), prefix: 'v2' });
   const runtime = new AgentRuntime({
     executor: { execRun: execRunOf(messages) },
@@ -88,7 +88,7 @@ async function runV2(messages: Array<RuntimeMessage | AgentMessage>) {
   await runtime.streamRun({
     threadId: thread.id,
     input: { messages: [{ role: 'user' as const, content: 'hi' }] },
-  } as CreateRunInput, writer);
+  } as CreateRunInput, writer, { asyncPersistence });
   const stored = await store.getThread(thread.id, { includeAllMessages: true });
   const visible = await store.getThread(thread.id);
   const runId = await store.getLatestRunId(thread.id);
@@ -249,6 +249,13 @@ describe('AgentRuntime V2 contract', () => {
   });
 
   describe('SSE event names come from eventType', () => {
+    it('preserves declared event types and durable payloads with async persistence', async () => {
+      const { writer, stored } = await runV2(v2Turn(), true);
+      assert.deepStrictEqual(writer.events.map(e => e.event), [ 'run_created', ...v2Turn().map(m => m.eventType), 'done' ]);
+      assert.deepStrictEqual(stored.messages.slice(1).map(withoutEggExt),
+        v2Turn().filter(m => m.persistence === 'durable').map(m => m.payload));
+    });
+
     it('forwards every message, using the declared name', async () => {
       const { writer } = await runV2(v2Turn());
       const names = writer.events.map(e => e.event);
