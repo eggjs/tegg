@@ -50,6 +50,8 @@ function validateMetadata(value: unknown): Record<string, unknown> | undefined {
 }
 
 interface RunEventBuffer {
+  // Reconnects must use the mode chosen at creation, even after the caller disconnects.
+  asyncPersistence?: boolean;
   filePath: string;
   lastSeq: number;
   done: boolean;
@@ -459,7 +461,7 @@ export class AgentRuntime {
    * The task continues running even if the SSE client disconnects.
    * Events are persisted to a JSONL file for reconnection support.
    */
-  async streamRun(input: CreateRunInput, writer: SSEWriter, options?: StreamRunOptions): Promise<void> {
+  async streamRun(input: CreateRunInput, writer: SSEWriter, options: StreamRunOptions = {}): Promise<void> {
     const { threadId, input: resolvedInput } = await this.ensureThread(input);
     input = resolvedInput;
 
@@ -477,18 +479,21 @@ export class AgentRuntime {
       emitter: new EventEmitter(),
     };
     const mode = options?.asyncPersistence;
-    let asyncPersistence: boolean | undefined;
-    try {
-      asyncPersistence = typeof mode === 'function' ? mode(run.id, threadId) : mode;
-    } catch (err) {
-      await this.store.updateRun(run.id, rb.fail(err instanceof Error ? err : new Error(String(err))));
-      throw err;
+    if (typeof mode === 'function') {
+      try {
+        buffer.asyncPersistence = mode(run.id, threadId) === true;
+      } catch (err) {
+        await this.store.updateRun(run.id, rb.fail(err instanceof Error ? err : new Error(String(err))));
+        throw err;
+      }
+    } else {
+      buffer.asyncPersistence = mode === true;
     }
-    if (!asyncPersistence) {
+    this.runBuffers.set(run.id, buffer);
+
+    if (!buffer.asyncPersistence) {
       this.pushEvent(buffer, 'run_created', { runId: run.id, threadId });
     }
-
-    this.runBuffers.set(run.id, buffer);
 
     // Start background execution (not tied to SSE connection)
     const abortController = new AbortController();
@@ -504,15 +509,17 @@ export class AgentRuntime {
     };
     this.runningTasks.set(run.id, task);
 
-    this.executeStreamBackground(input, run.id, threadId, rb, buffer, task, asyncPersistence ? options : undefined)
-      .catch(err => this.logger.error('[AgentRuntime] failed to end event stream:', err))
-      .finally(() => {
-        task.emitter.emit('end');
-        resolveTask();
-        this.runningTasks.delete(run.id);
-        this.runBuffers.delete(run.id);
-        buffer.emitter.removeAllListeners();
-      });
+    const execution = buffer.asyncPersistence
+      ? this.executeAsyncStreamBackground(input, run.id, threadId, rb, buffer, task, options)
+        .catch(err => this.logger.error('[AgentRuntime] failed to end event stream:', err))
+      : this.executeStreamBackground(input, run.id, threadId, rb, buffer, task);
+    execution.finally(() => {
+      task.emitter.emit('end');
+      resolveTask();
+      this.runningTasks.delete(run.id);
+      this.runBuffers.delete(run.id);
+      buffer.emitter.removeAllListeners();
+    });
 
     // Stream events to the current client
     await this.streamEventsToWriter(buffer, writer, 0);
@@ -563,12 +570,109 @@ export class AgentRuntime {
     rb: RunBuilder,
     buffer: RunEventBuffer,
     task: RunTaskState,
-    options?: StreamRunOptions,
+  ): Promise<void> {
+    const abortController = task.abortController;
+    const streamMessages: AgentMessage[] = [];
+    // Normalization results in yield order, parallel to `streamMessages` (see syncRun).
+    const normalized: NormalizedMessage[] = [];
+    // Mirror the turn's transcript into thread storage (see syncRun /
+    // createMessageFlusher). The SSE event log (pushEvent → JSONL) is separate
+    // and always per-message; this flush controls the persisted thread mirror.
+    const { flush, flushQuietly } = this.createMessageFlusher(threadId, input, task, normalized);
+    try {
+      await this.store.updateRun(runId, rb.start());
+
+      for await (const msg of this.executor.execRun(input, abortController.signal)) {
+        if (abortController.signal.aborted) {
+          await flushQuietly();
+          await this.finaliseAbortedRun(runId);
+          this.pushEvent(buffer, 'error', { message: 'cancelled', runId });
+          return;
+        }
+
+        const n = this.normalize(msg);
+        streamMessages.push(n.message);
+        normalized.push(n);
+
+        // Event name and payload both come from the normalized view: V1 derives
+        // them from the Claude-shaped message, V2 states them explicitly.
+        this.pushEvent(buffer, n.eventType, n.message);
+
+        await this.markCommittedIfNeeded(task, n, streamMessages);
+        // Mirror each message to the thread as it is produced (see syncRun).
+        // Separate from the SSE event log (pushEvent) above.
+        await flushQuietly();
+      }
+
+      // Late-abort re-check (see syncRun): close the window where an external
+      // abort / destroy lands during the final loop body and the executor then
+      // ends naturally, before the success path marks it Completed.
+      if (abortController.signal.aborted) {
+        await flushQuietly();
+        await this.finaliseAbortedRun(runId);
+        this.pushEvent(buffer, 'error', { message: 'cancelled', runId });
+        return;
+      }
+
+      // TOCTOU: respect any terminal-ish status set by another worker
+      // (cancelRun, its commit-timeout watchdog which writes Failed, or
+      // an external expiration) instead of overwriting it with Completed.
+      const currentRun = await this.store.getRun(runId);
+      if (AgentRuntime.POST_LOOP_TERMINAL_STATUSES.has(currentRun.status)) {
+        await flushQuietly();
+        this.pushEvent(buffer, 'error', { message: currentRun.status, runId });
+        return;
+      }
+
+      // Final flush on the success path: forces past the commit gate (see
+      // syncRun) so a normally-finished run always persists its transcript.
+      const usage = this.resolveUsage(normalized);
+      await flush(true);
+      await this.store.updateRun(runId, rb.complete(usage, this.resolveApiDurationMs(normalized)));
+
+      this.pushEvent(buffer, 'done', { result: 'success', runId });
+    } catch (err: unknown) {
+      if (!abortController.signal.aborted) {
+        // Non-abort failure (e.g. upstream stream terminated mid-turn).
+        // Persist the partial transcript before marking the run failed so the
+        // thread history is not silently dropped. No-op if the success path
+        // already appended (avoids duplicate history).
+        await flushQuietly();
+        try {
+          const currentRun = await this.store.getRun(runId);
+          if (currentRun.status !== RunStatus.Cancelling && currentRun.status !== RunStatus.Cancelled) {
+            await this.store.updateRun(runId, rb.fail(err as Error));
+          }
+        } catch (storeErr) {
+          this.logger.error('[AgentRuntime] failed to update run status after error:', storeErr);
+        }
+        this.pushEvent(buffer, 'error', { message: (err as Error).message, runId });
+      } else {
+        await flushQuietly();
+        await this.finaliseAbortedRun(runId);
+        this.logger.error('[AgentRuntime] execRun error during abort:', err);
+        this.pushEvent(buffer, 'error', { message: 'cancelled', runId });
+      }
+    } finally {
+      buffer.done = true;
+      buffer.emitter.emit('event');
+    }
+  }
+
+  /** Only opted-in runs use queued writes and the corresponding failure policy. */
+  private async executeAsyncStreamBackground(
+    input: CreateRunInput,
+    runId: string,
+    threadId: string,
+    rb: RunBuilder,
+    buffer: RunEventBuffer,
+    task: RunTaskState,
+    options: StreamRunOptions,
   ): Promise<void> {
     const { abortController } = task;
     const streamMessages: AgentMessage[] = [];
     const normalized: NormalizedMessage[] = [];
-    const persistence = options && new StreamPersistence(
+    const persistence = new StreamPersistence(
       buffer.filePath,
       messages => this.store.appendMessages(threadId, messages),
       event => {
@@ -578,20 +682,18 @@ export class AgentRuntime {
       abortController,
     );
     let terminal: { type: string; data: unknown } = { type: 'error', data: { message: 'cancelled', runId } };
-    const { flush, flushQuietly } = this.createMessageFlusher(threadId, input, task, normalized, persistence);
+    const { flush } = this.createMessageFlusher(threadId, input, task, normalized, persistence);
     try {
-      if (persistence) {
-        await persistence.send('run_created', { runId, threadId });
-        await persistence.drain();
-        if (abortController.signal.aborted) {
-          await this.finaliseAbortedRun(runId);
-          return;
-        }
-        const queued = await this.store.getRun(runId);
-        if (AgentRuntime.POST_LOOP_TERMINAL_STATUSES.has(queued.status) || queued.status === RunStatus.Completed) {
-          terminal.data = { message: queued.status, runId };
-          return;
-        }
+      await persistence.send('run_created', { runId, threadId });
+      await persistence.drain();
+      if (abortController.signal.aborted) {
+        await this.finaliseAbortedRun(runId);
+        return;
+      }
+      const queued = await this.store.getRun(runId);
+      if (AgentRuntime.POST_LOOP_TERMINAL_STATUSES.has(queued.status) || queued.status === RunStatus.Completed) {
+        terminal.data = { message: queued.status, runId };
+        return;
       }
       await this.store.updateRun(runId, rb.start());
 
@@ -601,36 +703,28 @@ export class AgentRuntime {
         streamMessages.push(n.message);
         normalized.push(n);
 
-        if (persistence) {
-          // Commit detection must not wait behind a full event queue. Otherwise
-          // cancelRun could time out even after the provider committed the turn.
-          const commit = this.markCommittedIfNeeded(task, n, streamMessages);
-          try {
-            await persistence.send(n.eventType, n.message);
-          } finally {
-            // The provider already yielded this message. Even if its event
-            // failed, admit the committed history once before ending the run.
-            await commit;
-            await flush();
-          }
-        } else {
-          this.pushEvent(buffer, n.eventType, n.message);
-          await this.markCommittedIfNeeded(task, n, streamMessages);
-          await flushQuietly();
+        // Commit detection must not wait behind a full event queue. Otherwise
+        // cancelRun could time out even after the provider committed the turn.
+        const commit = this.markCommittedIfNeeded(task, n, streamMessages);
+        try {
+          await persistence.send(n.eventType, n.message);
+        } finally {
+          // The provider already yielded this message. Even if its event
+          // failed, admit the committed history once before ending the run.
+          await commit;
+          await flush();
         }
       }
 
       // Drain before inspecting the status. Cancellation may have arrived
       // while the final batch was in flight.
-      if (persistence) await persistence.drain();
+      await persistence.drain();
       if (abortController.signal.aborted) {
-        if (!persistence) await flushQuietly();
         await this.finaliseAbortedRun(runId);
         return;
       }
       const currentRun = await this.store.getRun(runId);
       if (AgentRuntime.POST_LOOP_TERMINAL_STATUSES.has(currentRun.status) || currentRun.status === RunStatus.Completed) {
-        if (!persistence) await flushQuietly();
         terminal.data = { message: currentRun.status, runId };
         return;
       }
@@ -638,7 +732,7 @@ export class AgentRuntime {
       // Force the first append on normal completion even without a commit signal.
       const usage = this.resolveUsage(normalized);
       await flush(true);
-      if (persistence && !task.committed) {
+      if (!task.committed) {
         // Only an uncommitted run can have a first append left at this point.
         const fresh = await this.store.getRun(runId);
         if (AgentRuntime.POST_LOOP_TERMINAL_STATUSES.has(fresh.status) || fresh.status === RunStatus.Completed) {
@@ -646,28 +740,26 @@ export class AgentRuntime {
           return;
         }
       }
-      if (persistence && abortController.signal.aborted) {
+      if (abortController.signal.aborted) {
         await this.finaliseAbortedRun(runId);
         return;
       }
       await this.store.updateRun(runId, rb.complete(usage, this.resolveApiDurationMs(normalized)));
       terminal = { type: 'done', data: { result: 'success', runId } };
     } catch (err: unknown) {
-      // The synchronous path retries the partial transcript. A queued append
-      // may already have reached storage, so never resubmit it on failure.
-      if (persistence) await persistence.drain().catch(() => undefined);
-      else await flushQuietly();
-      if (abortController.signal.aborted && !persistence?.failure) {
+      // Drain both queues without resubmitting a possibly successful append.
+      await persistence.drain().catch(() => undefined);
+      if (abortController.signal.aborted && !persistence.failure) {
         await this.finaliseAbortedRun(runId);
       } else {
-        const cause = persistence?.failure ?? err;
+        const cause = persistence.failure ?? err;
         const error = cause instanceof Error ? cause : new Error(String(cause));
         this.logger.error('[AgentRuntime] stream execution failed:', error);
         terminal.data = { message: error.message, runId };
         try {
           const current = await this.store.getRun(runId);
           if (!AgentRuntime.TERMINAL_RUN_STATUSES.has(current.status) &&
-            (current.status !== RunStatus.Cancelling || persistence?.failure)) {
+            (current.status !== RunStatus.Cancelling || persistence.failure)) {
             await this.store.updateRun(runId, RunBuilder.fromRecord(current).fail(error));
           }
         } catch (storeErr) {
@@ -677,18 +769,14 @@ export class AgentRuntime {
     } finally {
       try {
         // A terminal event failure must not change a completed run to failed.
-        if (persistence) {
-          await persistence.finish(terminal.type, terminal.data, async () => {
-            try {
-              await options?.onPersistenceSettled?.(runId);
-            } catch (callbackErr) {
-              // Already persisted: live and replay clients must see the same event.
-              this.logger.error('[AgentRuntime] stream settlement callback failed:', callbackErr);
-            }
-          });
-        } else {
-          this.pushEvent(buffer, terminal.type, terminal.data);
-        }
+        await persistence.finish(terminal.type, terminal.data, async () => {
+          try {
+            await options.onPersistenceSettled?.(runId);
+          } catch (callbackErr) {
+            // Already persisted: live and replay clients must see the same event.
+            this.logger.error('[AgentRuntime] stream settlement callback failed:', callbackErr);
+          }
+        });
       } finally {
         buffer.done = true;
         buffer.emitter.emit('event');
@@ -1006,28 +1094,103 @@ export class AgentRuntime {
     }
   }
 
-  private async* readEventsFromFile(filePath: string, afterSeq: number): AsyncGenerator<StreamEvent> {
-    if (!existsSync(filePath)) return;
-    const input = createReadStream(filePath);
-    const rl = createInterface({ input });
-    try {
-      for await (const line of rl) {
-        if (!line.trim()) continue;
-        try {
-          const event = JSON.parse(line) as StreamEvent;
-          if (event.seq > afterSeq) yield event;
-        } catch {
-          // skip malformed lines
+  private async* readEventsFromFile(
+    filePath: string,
+    afterSeq: number,
+    source?: ReturnType<typeof createReadStream>,
+  ): AsyncGenerator<StreamEvent> {
+    if (!source && !existsSync(filePath)) return;
+    const rl = createInterface({ input: source ?? createReadStream(filePath) });
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      try {
+        const event = JSON.parse(line) as StreamEvent;
+        if (event.seq > afterSeq) {
+          yield event;
         }
+      } catch {
+        // skip malformed lines
       }
-    } finally {
-      // A live replay can stop well before EOF, even in the middle of a batch.
-      rl.close();
-      input.destroy();
     }
   }
 
   private async streamEventsToWriter(
+    buffer: RunEventBuffer,
+    writer: SSEWriter,
+    lastSeq: number,
+  ): Promise<void> {
+    if (buffer.asyncPersistence) {
+      await this.streamCommittedEventsToWriter(buffer, writer, lastSeq);
+      return;
+    }
+
+    // Phase 1: Replay from JSONL file
+    let lastWrittenSeq = lastSeq;
+    for await (const event of this.readEventsFromFile(buffer.filePath, lastSeq)) {
+      if (writer.closed) return;
+      writer.writeEvent(event.type, event);
+      lastWrittenSeq = event.seq;
+    }
+
+    if (buffer.done) {
+      if (!writer.closed) writer.end();
+      return;
+    }
+
+    // Phase 2: Real-time events via EventEmitter + heartbeat
+    const queue: StreamEvent[] = [];
+    let waitResolve: (() => void) | null = null;
+
+    function onEvent(event?: StreamEvent): void {
+      if (event) queue.push(event);
+      waitResolve?.();
+    }
+
+    buffer.emitter.on('event', onEvent);
+
+    try {
+      // Catch-up: drain any events that arrived during Phase 1 file read
+      for await (const event of this.readEventsFromFile(buffer.filePath, lastWrittenSeq)) {
+        if (writer.closed) return;
+        if (event.seq > lastWrittenSeq) {
+          writer.writeEvent(event.type, event);
+          lastWrittenSeq = event.seq;
+        }
+      }
+
+      const waitForEvent = () => new Promise<'event' | 'heartbeat'>(resolve => {
+        waitResolve = () => resolve('event');
+        setTimeout(() => resolve('heartbeat'), HEARTBEAT_INTERVAL_MS);
+      });
+
+      while (!buffer.done || queue.length > 0) {
+        while (queue.length > 0) {
+          const event = queue.shift()!;
+          if (event.seq > lastWrittenSeq) {
+            if (writer.closed) return;
+            writer.writeEvent(event.type, event);
+            lastWrittenSeq = event.seq;
+          }
+        }
+
+        if (buffer.done) break;
+        if (writer.closed) return;
+
+        const reason = await waitForEvent();
+        waitResolve = null;
+        if (reason === 'heartbeat' && queue.length === 0 && !buffer.done) {
+          if (writer.closed) return;
+          writer.writeComment('keepalive');
+        }
+      }
+    } finally {
+      buffer.emitter.off('event', onEvent);
+    }
+
+    if (!writer.closed) writer.end();
+  }
+
+  private async streamCommittedEventsToWriter(
     buffer: RunEventBuffer,
     writer: SSEWriter,
     lastSeq: number,
@@ -1048,12 +1211,18 @@ export class AgentRuntime {
 
     try {
       if (lastSeq < replayThrough) {
-        for await (const event of this.readEventsFromFile(buffer.filePath, lastSeq)) {
-          if (writer.closed) return;
-          if (event.seq > replayThrough) break;
-          writer.writeEvent(event.type, event);
-          lastWrittenSeq = event.seq;
-          if (lastWrittenSeq === replayThrough) break;
+        const source = createReadStream(buffer.filePath);
+        try {
+          for await (const event of this.readEventsFromFile(buffer.filePath, lastSeq, source)) {
+            if (writer.closed) return;
+            if (event.seq > replayThrough) break;
+            writer.writeEvent(event.type, event);
+            lastWrittenSeq = event.seq;
+            if (lastWrittenSeq === replayThrough) break;
+          }
+        } finally {
+          // The committed prefix can end before EOF.
+          source.destroy();
         }
       }
 

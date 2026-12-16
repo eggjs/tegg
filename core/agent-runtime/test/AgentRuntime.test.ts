@@ -1,5 +1,5 @@
 import assert from 'node:assert';
-import { promises as fs } from 'node:fs';
+import fsSync, { promises as fs } from 'node:fs';
 import { setTimeout } from 'node:timers/promises';
 
 import type {
@@ -521,6 +521,89 @@ describe('test/AgentRuntime.test.ts', () => {
       assert.equal(thread.messages[0].type, 'user');
       assert.equal(thread.messages[1].type, 'assistant');
     });
+  });
+
+  describe('synchronous stream compatibility', () => {
+    const input: CreateRunInput = { input: { messages: [{ role: 'user', content: 'Hi' }] } };
+
+    function checkMode(mode: 'omitted' | 'disabled' | 'declined') {
+      const run = async (writer: SSEWriter) => {
+        if (mode === 'omitted') return runtime.streamRun(input, writer);
+        let settled = false;
+        await runtime.streamRun(input, writer, {
+          asyncPersistence: mode === 'declined' ? () => false : false,
+          onPersistenceSettled() {
+            settled = true;
+          },
+        });
+        assert(!settled, 'a synchronous run must not settle an async queue');
+      };
+
+      it(`awaits and retries a rejected history append on the next message (${mode})`, async () => {
+        const writer = new MockSSEWriter();
+        const calls: string[][] = [];
+        let firstFinished = false;
+        const original = executor.execRun;
+        executor.execRun = async function* (request, signal) {
+          for await (const msg of original(request, signal)) {
+            yield msg;
+            assert(firstFinished, 'the executor advanced before the first write finished');
+          }
+        };
+        store.appendMessages = async (_, messages) => {
+          calls.push(messages.map(m => m.type));
+          if (calls.length === 1) {
+            await setTimeout(0);
+            firstFinished = true;
+            throw new Error('first append failed');
+          }
+        };
+        await run(writer);
+        assert.deepStrictEqual(calls, [[ 'user', 'assistant' ], [ 'user', 'assistant', 'result' ]]);
+        assert.equal(writer.events[writer.events.length - 1].event, 'done');
+      });
+
+      it(`preserves the error event if the done append fails (${mode})`, async () => {
+        const writer = new MockSSEWriter();
+        const append = fsSync.appendFileSync;
+        let failures = 0;
+        fsSync.appendFileSync = (path, data, options) => {
+          if (String(data).includes('"type":"done"')) {
+            failures++;
+            throw new Error('terminal append failed');
+          }
+          return append(path, data, options);
+        };
+        try {
+          await run(writer);
+        } finally {
+          fsSync.appendFileSync = append;
+        }
+        assert.equal(failures, 1);
+        assert.deepStrictEqual(writer.events.map(e => e.event), [ 'run_created', 'assistant', 'result', 'error' ]);
+        const { runId, message } = (writer.events[3].data as StreamEvent).data as { runId: string; message: string };
+        assert.equal(message, 'terminal append failed');
+        assert.equal((await store.getRun(runId)).status, RunStatus.Completed);
+      });
+
+      it(`does not add a second transition after a rejected completion write (${mode})`, async () => {
+        const writer = new MockSSEWriter();
+        const update = store.updateRun.bind(store);
+        const transitions: RunStatus[] = [];
+        store.updateRun = async (id, changes) => {
+          if (changes.status) transitions.push(changes.status);
+          if (changes.status === RunStatus.Completed) throw new Error('completion failed');
+          await update(id, changes);
+        };
+        await run(writer);
+        assert.deepStrictEqual(transitions, [ RunStatus.InProgress, RunStatus.Completed ]);
+        assert.equal(writer.events[writer.events.length - 1].event, 'error');
+      });
+    }
+
+    checkMode('omitted');
+    checkMode('disabled');
+    checkMode('declined');
   });
 
   describe('async stream persistence', () => {
