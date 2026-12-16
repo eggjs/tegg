@@ -601,12 +601,21 @@ export class AgentRuntime {
         streamMessages.push(n.message);
         normalized.push(n);
 
-        if (persistence) await persistence.send(n.eventType, n.message);
-        else this.pushEvent(buffer, n.eventType, n.message);
-
-        await this.markCommittedIfNeeded(task, n, streamMessages);
-        if (persistence) await flush();
-        else await flushQuietly();
+        if (persistence) {
+          // Commit detection must not wait behind a full event queue. Otherwise
+          // cancelRun could time out even after the provider committed the turn.
+          const commit = this.markCommittedIfNeeded(task, n, streamMessages);
+          try {
+            await persistence.send(n.eventType, n.message);
+          } finally {
+            await commit;
+          }
+          await flush();
+        } else {
+          this.pushEvent(buffer, n.eventType, n.message);
+          await this.markCommittedIfNeeded(task, n, streamMessages);
+          await flushQuietly();
+        }
       }
 
       // Drain before inspecting the status. Cancellation may have arrived
@@ -655,7 +664,8 @@ export class AgentRuntime {
         terminal.data = { message: error.message, runId };
         try {
           const current = await this.store.getRun(runId);
-          if (!AgentRuntime.TERMINAL_RUN_STATUSES.has(current.status) && current.status !== RunStatus.Cancelling) {
+          if (!AgentRuntime.TERMINAL_RUN_STATUSES.has(current.status) &&
+            (current.status !== RunStatus.Cancelling || persistence?.failure)) {
             await this.store.updateRun(runId, RunBuilder.fromRecord(current).fail(error));
           }
         } catch (storeErr) {
@@ -667,7 +677,12 @@ export class AgentRuntime {
         // A terminal event failure must not change a completed run to failed.
         if (persistence) {
           await persistence.finish(terminal.type, terminal.data, async () => {
-            await options?.onPersistenceSettled?.(runId);
+            try {
+              await options?.onPersistenceSettled?.(runId);
+            } catch (callbackErr) {
+              // Already persisted: live and replay clients must see the same event.
+              this.logger.error('[AgentRuntime] stream settlement callback failed:', callbackErr);
+            }
           });
         } else {
           this.pushEvent(buffer, terminal.type, terminal.data);
@@ -991,17 +1006,22 @@ export class AgentRuntime {
 
   private async* readEventsFromFile(filePath: string, afterSeq: number): AsyncGenerator<StreamEvent> {
     if (!existsSync(filePath)) return;
-    const rl = createInterface({ input: createReadStream(filePath) });
-    for await (const line of rl) {
-      if (!line.trim()) continue;
-      try {
-        const event = JSON.parse(line) as StreamEvent;
-        if (event.seq > afterSeq) {
-          yield event;
+    const input = createReadStream(filePath);
+    const rl = createInterface({ input });
+    try {
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        try {
+          const event = JSON.parse(line) as StreamEvent;
+          if (event.seq > afterSeq) yield event;
+        } catch {
+          // skip malformed lines
         }
-      } catch {
-        // skip malformed lines
       }
+    } finally {
+      // A live replay can stop well before EOF, even in the middle of a batch.
+      rl.close();
+      input.destroy();
     }
   }
 

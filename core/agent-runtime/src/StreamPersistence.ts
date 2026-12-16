@@ -95,7 +95,12 @@ export class StreamPersistence {
     if (this.failure) throw this.failure;
     if (first) {
       // Keep the input and the first committed messages in one awaited append.
-      await this.append(messages);
+      try {
+        await this.append(messages);
+      } catch (err) {
+        this.failure ??= err instanceof Error ? err : new Error(String(err));
+        throw this.failure;
+      }
       return;
     }
     for (const message of messages) {
