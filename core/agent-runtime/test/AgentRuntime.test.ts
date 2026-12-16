@@ -803,6 +803,40 @@ describe('test/AgentRuntime.test.ts', () => {
       }
     });
 
+    it('saves the committed tail exactly once if its event append fails under backpressure', async () => {
+      const original = fs.appendFile;
+      const batches: AgentMessage[][] = [];
+      let runId = '';
+      const large = { ...message(2), padding: 'x'.repeat(524288) };
+      executor.execRun = async function* () {
+        yield message(1);
+        yield large;
+        yield message(3);
+      };
+      store.appendMessages = async (_, batch) => {
+        batches.push(batch);
+      };
+      fs.appendFile = async (path, data, options) => {
+        if (String(data).length > 524288) throw new Error('event disk full');
+        await original(path, data, options);
+      };
+      try {
+        const writer = new MockSSEWriter();
+        await runtime.streamRun(input, writer, {
+          asyncPersistence: true,
+          onPersistenceSettled(id) {
+            runId = id;
+          },
+        });
+        assert.equal((await store.getRun(runId)).status, RunStatus.Failed);
+        assert.deepStrictEqual(writer.events.map(e => e.event), [ 'run_created', 'assistant' ]);
+        assert.deepStrictEqual(batches.map(batch => batch.length), [ 2, 1 ]);
+        assert.deepStrictEqual(batches[1][0], large);
+      } finally {
+        fs.appendFile = original;
+      }
+    });
+
     it('does not publish a failed event batch or change a completed run if done fails', async () => {
       const original = fs.appendFile;
       try {

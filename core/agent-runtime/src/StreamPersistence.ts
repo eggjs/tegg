@@ -92,7 +92,9 @@ export class StreamPersistence {
   }
 
   async save(messages: AgentMessage[], first: boolean): Promise<void> {
-    if (this.failure) throw this.failure;
+    // An event failure aborts further execution, but does not invalidate the
+    // current committed message. Only a failed history append blocks it.
+    if (this.messages.failure) throw this.messages.failure;
     if (first) {
       // Keep the input and the first committed messages in one awaited append.
       try {

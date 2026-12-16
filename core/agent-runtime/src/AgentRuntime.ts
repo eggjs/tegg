@@ -608,9 +608,11 @@ export class AgentRuntime {
           try {
             await persistence.send(n.eventType, n.message);
           } finally {
+            // The provider already yielded this message. Even if its event
+            // failed, admit the committed history once before ending the run.
             await commit;
+            await flush();
           }
-          await flush();
         } else {
           this.pushEvent(buffer, n.eventType, n.message);
           await this.markCommittedIfNeeded(task, n, streamMessages);
