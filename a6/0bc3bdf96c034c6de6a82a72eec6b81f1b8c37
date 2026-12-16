@@ -1,0 +1,23 @@
+core/agent-runtime/src/AgentRuntime.ts
+  s_e807be50b300c8::t_86bff4078401c4 611-612,614
+core/agent-runtime/src/StreamPersistence.ts
+  s_e807be50b300c8::t_41673106c8044b 95-97
+core/agent-runtime/test/AgentRuntime.test.ts
+  s_e807be50b300c8::t_6b0b53b3ba197b 806-839
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "a60bc3bdf96c034c6de6a82a72eec6b81f1b8c37",
+  "prompts": {},
+  "sessions": {
+    "s_e807be50b300c8": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27790-e47e-7022-8cb7-8ba33b8071ff",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "闰明 <jiarui.ljr@antgroup.com>"
+    }
+  }
+}
