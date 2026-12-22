@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [3.88.7](https://github.com/eggjs/tegg/compare/v3.88.6...v3.88.7) (2026-12-22)
+
+**Note:** Version bump only for package @eggjs/tegg-vitest
+
+
+
+
+
 ## [3.88.6](https://github.com/eggjs/tegg/compare/v3.88.5...v3.88.6) (2026-12-22)
 
 **Note:** Version bump only for package @eggjs/tegg-vitest

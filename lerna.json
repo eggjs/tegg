@@ -1,6 +1,6 @@
 {
   "useWorkspaces": true,
-  "version": "3.88.6",
+  "version": "3.88.7",
   "npmClientArgs": [
     "--package-lock=false"
   ],
