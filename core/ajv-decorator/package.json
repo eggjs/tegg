@@ -1,6 +1,6 @@
 {
   "name": "@eggjs/ajv-decorator",
-  "version": "3.88.5",
+  "version": "3.88.6",
   "description": "tegg ajv decorator",
   "keywords": [
     "egg",

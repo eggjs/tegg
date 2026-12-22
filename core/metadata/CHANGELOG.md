@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [3.88.6](https://github.com/eggjs/tegg/compare/v3.88.5...v3.88.6) (2026-12-22)
+
+
+### Performance Improvements
+
+* **core:** index dependency lookups and support precompiled SQL templates ([#474](https://github.com/eggjs/tegg/issues/474)) ([1488dd2](https://github.com/eggjs/tegg/commit/1488dd2d914363b2c6d697c01fabb6496eb1ea5c))
+
+
+
+
+
 ## [3.88.5](https://github.com/eggjs/tegg/compare/v3.88.2...v3.88.5) (2026-12-14)
 
 **Note:** Version bump only for package @eggjs/tegg-metadata
