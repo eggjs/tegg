@@ -1,0 +1,29 @@
+core/dal-runtime/README.md
+  s_76fa076f9e4b8e::t_7dd9552130f68f 6-21
+core/dal-runtime/src/NunjucksUtil.ts
+  s_76fa076f9e4b8e::t_5fd090e161ef6d 9-27,37,41,57-60,62,81-89,106
+  s_76fa076f9e4b8e::t_707135e11b3ae4 38-40,61
+core/dal-runtime/test/TableSqlMap.test.ts
+  s_76fa076f9e4b8e::t_22ecfabb527da2 2,4,6,8,12-48
+  s_76fa076f9e4b8e::t_16bff8e3bebfeb 49-63
+core/dal-runtime/index.ts
+  s_76fa076f9e4b8e::t_5fd090e161ef6d 5
+core/dal-runtime/src/SqlMapLoader.ts
+  s_76fa076f9e4b8e::t_5fd090e161ef6d 2,5,18,21,25-37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "6de7dcafaf88dab3361981e3b64b2bc7a079f406",
+  "prompts": {},
+  "sessions": {
+    "s_76fa076f9e4b8e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2977f-46aa-78f3-9f9d-a274a9fc2660",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "akitasummer <akitasummer@outlook.com>"
+    }
+  }
+}
