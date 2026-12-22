@@ -1,0 +1,32 @@
+core/metadata/test/GlobalGraph.test.ts
+  s_76fa076f9e4b8e::t_c19289bd75894a 16-29,48-70
+  s_76fa076f9e4b8e::t_162f96f5b35839 2,30-47
+core/metadata/src/model/graph/GlobalGraph.ts
+  s_76fa076f9e4b8e::t_a6e7ba8d08afe6 62,93-108,111-113,160-167,169-170
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.1",
+  "base_commit_sha": "763b60155df05afe225c8ca4e149f05e8894e5d1",
+  "prompts": {},
+  "sessions": {
+    "s_76fa076f9e4b8e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2977f-46aa-78f3-9f9d-a274a9fc2660",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "akitasummer <akitasummer@outlook.com>"
+    }
+  },
+  "trace_turns": {
+    "t_162f96f5b35839": 56,
+    "t_16bff8e3bebfeb": 56,
+    "t_22ecfabb527da2": 56,
+    "t_5fd090e161ef6d": 56,
+    "t_707135e11b3ae4": 56,
+    "t_7dd9552130f68f": 57,
+    "t_a6e7ba8d08afe6": 56,
+    "t_c19289bd75894a": 56
+  }
+}
