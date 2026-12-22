@@ -11,4 +11,4 @@ export { RunBuilder } from './src/RunBuilder';
 export * from './src/SSEWriter';
 export * from './src/HttpSSEWriter';
 export { AgentRuntime, AGENT_RUNTIME } from './src/AgentRuntime';
-export type { AgentExecutor, AgentRuntimeOptions } from './src/AgentRuntime';
+export type { AgentExecutor, AgentRuntimeOptions, StreamRunOptions } from './src/AgentRuntime';
