@@ -59,6 +59,7 @@ export class GlobalGraph {
   moduleProtoDescriptorMap: Map<string, ProtoDescriptor[]>;
   strict: boolean;
   private buildHooks: GlobalGraphBuildHook[];
+  private buildCandidates?: Map<PropertyKey, GraphNode<ProtoNode, ProtoDependencyMeta>[]>;
 
   /**
    * The global instance used in ModuleLoadUnit
@@ -89,12 +90,27 @@ export class GlobalGraph {
   }
 
   build() {
-    for (const moduleNode of this.moduleGraph.nodes.values()) {
-      for (const protoNode of moduleNode.val.protos) {
-        for (const injectObj of protoNode.val.proto.injectObjects) {
-          this.buildInjectEdge(moduleNode, protoNode, injectObj);
+    // selectProto first requires an exact name match. Keep all same-name
+    // candidates in insertion order for qualifiers and module visibility.
+    const candidates = new Map<PropertyKey, GraphNode<ProtoNode, ProtoDependencyMeta>[]>();
+    for (const node of this.protoGraph.nodes.values()) {
+      const name = node.val.proto.name;
+      const bucket = candidates.get(name);
+      if (bucket) bucket.push(node);
+      else candidates.set(name, [ node ]);
+    }
+    this.buildCandidates = candidates;
+    try {
+      for (const moduleNode of this.moduleGraph.nodes.values()) {
+        for (const protoNode of moduleNode.val.protos) {
+          for (const injectObj of protoNode.val.proto.injectObjects) {
+            this.buildInjectEdge(moduleNode, protoNode, injectObj);
+          }
         }
       }
+    } finally {
+      // Build hooks and later lookups can see dynamically added prototypes.
+      this.buildCandidates = undefined;
     }
     for (const buildHook of this.buildHooks) {
       buildHook(this);
@@ -141,17 +157,17 @@ export class GlobalGraph {
   }
 
   #findDependencyProtoWithDefaultQualifiers(proto: ProtoDescriptor, injectObject: InjectObjectDescriptor, qualifiers: QualifierInfo[]): GraphNode<ProtoNode, ProtoDependencyMeta>[] {
-    // TODO perf O(n(proto count)*m(inject count)*n)
+    const nodes = this.buildCandidates
+      ? this.buildCandidates.get(injectObject.objName) ?? []
+      : this.protoGraph.nodes.values();
+    const ctx = {
+      name: injectObject.objName,
+      qualifiers: QualifierUtil.mergeQualifiers(injectObject.qualifiers, qualifiers),
+      moduleName: proto.instanceModuleName,
+    };
     const result: GraphNode<ProtoNode, ProtoDependencyMeta>[] = [];
-    for (const node of this.protoGraph.nodes.values()) {
-      if (node.val.selectProto({
-        name: injectObject.objName,
-        qualifiers: QualifierUtil.mergeQualifiers(
-          injectObject.qualifiers,
-          qualifiers,
-        ),
-        moduleName: proto.instanceModuleName,
-      })) {
+    for (const node of nodes) {
+      if (node.val.selectProto(ctx)) {
         result.push(node);
       }
     }
