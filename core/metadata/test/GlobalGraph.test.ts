@@ -1,4 +1,5 @@
 import { GlobalGraph } from '../src/model/graph/GlobalGraph';
+import { AccessLevel, SingletonProto } from '@eggjs/core-decorator';
 import path from 'node:path';
 import { RootProto } from './fixtures/modules/app-graph-modules/root/Root';
 import { UsedProto } from './fixtures/modules/app-graph-modules/used/Used';
@@ -12,6 +13,61 @@ import { TestLoader } from './fixtures/TestLoader';
 import { buildModuleNode } from './fixtures/LoaderUtil';
 
 describe('test/LoadUnit/GlobalGraph.test.ts', () => {
+  const fixture = (dir: string) => path.join(__dirname, 'fixtures/modules/app-graph-modules', dir);
+
+  it('only checks same-name candidates while building injection edges', () => {
+    const graph = new GlobalGraph({ strict: true });
+    const root = buildModuleNode(fixture('root'), [ RootProto ], []);
+    const used = buildModuleNode(fixture('used'), [ UsedProto ], []);
+    const unused = buildModuleNode(fixture('unused'), [ UnusedProto ], []);
+    graph.addModuleNode(root);
+    graph.addModuleNode(used);
+    graph.addModuleNode(unused);
+    unused.protos[0].val.selectProto = () => assert.fail('unrelated candidate');
+    graph.build();
+    const proto = root.protos[0].val.proto;
+    assert.equal(graph.findInjectProto(proto, proto.injectObjects[0]), used.protos[0].val.proto);
+  });
+
+  it('keeps same-name candidates and checks their module visibility in either order', () => {
+    @SingletonProto({ name: 'usedProto', accessLevel: AccessLevel.PRIVATE })
+    class PrivateProto {}
+
+    for (const privateFirst of [ true, false ]) {
+      const graph = new GlobalGraph({ strict: true });
+      const root = buildModuleNode(fixture('root'), [ RootProto ], []);
+      const used = buildModuleNode(fixture('used'), [ UsedProto ], []);
+      const hidden = buildModuleNode(fixture('unused'), [ PrivateProto ], []);
+      graph.addModuleNode(root);
+      graph.addModuleNode(privateFirst ? hidden : used);
+      graph.addModuleNode(privateFirst ? used : hidden);
+      graph.build();
+      const proto = root.protos[0].val.proto;
+      assert.equal(graph.findInjectProto(proto, proto.injectObjects[0]), used.protos[0].val.proto);
+    }
+  });
+
+  it('sees late registrations in build hooks and after a failed build', () => {
+    for (const strict of [ true, false ]) {
+      const graph = new GlobalGraph({ strict });
+      const root = buildModuleNode(fixture('root'), [ RootProto ], []);
+      const used = buildModuleNode(fixture('used'), [ UsedProto ], []);
+      graph.addModuleNode(root);
+      const addAndFind = () => {
+        graph.addModuleNode(used);
+        const proto = root.protos[0].val.proto;
+        assert.equal(graph.findDependencyProtoNode(proto, proto.injectObjects[0]), used.protos[0]);
+      };
+      if (strict) {
+        assert.throws(() => graph.build(), /usedProto/);
+        addAndFind();
+      } else {
+        graph.registerBuildHook(addAndFind);
+        graph.build();
+      }
+    }
+  });
+
   it('optional module dep should work', () => {
     const graph = new GlobalGraph();
     graph.addModuleNode(buildModuleNode(
